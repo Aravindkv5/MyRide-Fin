@@ -1,37 +1,26 @@
-# MyRide Android project
+# MyRide Android
 
-A personal, offline-first Android vehicle tracker for:
-- Suzuki Gixxer SF FI (2018, petrol)
-- Vida VX2 Plus (electric)
+An offline-first Android vehicle expense, efficiency, and maintenance tracker built with Jetpack Compose, Material 3, Room, and Firebase.
 
-## Included in this starter
-- Jetpack Compose Android UI
-- Local Room database
-- Fuel / EV charging / service / repair / insurance / other records
-- Email/password Firebase Authentication
-- Firestore upload and manual cloud download/sync
-- INR and kilometre-oriented fields
+## Features
+- **Multi-Vehicle Garage**: Add and manage **Cars** and **Bikes** (Petrol, Diesel, Electric, CNG, Hybrid) with dedicated stock artwork and odometer tracking.
+- **Timeline (Home)**: View lifetime spend, current-year spend, average efficiency, cost per km, and month-grouped history with search and category filters.
+- **Interactive Reports**: Filter by `1M`, `3M`, `1Y`, or `All` with interactive Fuel/EV Efficiency Trend, Monthly Expenses, and Expense Breakdown charts—tap any category to inspect its individual spends.
+- **Maintenance Reminders**: Schedule odometer- and date-based reminders with urgency tracking and automatic recurring rescheduling on completion.
+- **Excel / CSV Import & Export**: Download an import template (`.csv`), import records from `.csv` or `.xlsx`, export all records, or save scoped vehicle reports directly as `.csv`.
+- **Display Modes**: Switch between **Dark** (AMOLED), **Light**, and **System default** in Settings.
+- **Cloud Sync**: Optional Firebase Email/Password authentication and Cloud Firestore sync for vehicles, records, and reminders.
 
-## Important status
-This is the Android Studio source project, not a compiled APK. The build environment used to prepare this archive does not include the Android SDK or Gradle, so an APK could not be compiled here. Open the project in Android Studio to build it.
+## Firebase Setup (Optional Cloud Sync)
+1. Create a Firebase project at [Firebase Console](https://console.firebase.google.com/).
+2. Register an Android app with package name `com.myride.vehicletracker`.
+3. Download `google-services.json` and place it in `app/` (excluded from Git via `.gitignore`).
+4. Enable **Email/Password** in Firebase Authentication.
+5. Create a Cloud Firestore database and publish the rules from `firestore.rules`.
 
-## Firebase setup for multi-device cloud sync
-1. Create a Firebase project at https://console.firebase.google.com/
-2. Add an Android app with package name `com.myride.vehicletracker`.
-3. Download `google-services.json` and place it in the `app/` folder.
-4. In Firebase Authentication, enable **Email/Password**.
-5. Create a Cloud Firestore database.
-6. Publish the contents of `firestore.rules` in Firestore Rules.
-7. Open this project in Android Studio, allow Gradle sync, then Build > Build Bundle(s) / APK(s) > Build APK(s).
+## Build & Test
+Open the project in Android Studio and sync Gradle, or run from the terminal:
 
-Use the same email/password account on each device to access the same cloud records.
-
-## Current MVP limitations
-- Cloud upload happens when saving while signed in; use SYNC to download cloud records on another device.
-- Conflict resolution and automatic background sync are not implemented yet.
-- Records are stored locally first. If cloud upload fails, the local record remains safe on the device.
-- No automatic odometer-based mileage calculation or scheduled reminders yet; these are good next features.
-- Do not put `google-services.json` or Firebase credentials in a public repository.
-
-## Gradle Wrapper bootstrap (Windows)
-This archive includes the wrapper properties and a bootstrap helper because the initial archive omitted the Gradle wrapper files. Double-click `setup-gradle-wrapper.bat` once while online. It downloads the official Gradle 8.11.1 wrapper JAR from the Gradle GitHub repository. Then reopen Android Studio and sync. The Gradle distribution itself still needs to download from services.gradle.org; if it times out, try another network or configure your proxy.
+```bash
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
