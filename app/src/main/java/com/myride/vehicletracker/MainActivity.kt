@@ -1,0 +1,495 @@
+package com.myride.vehicletracker
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.firebase.FirebaseApp
+import com.myride.vehicletracker.data.local.MyRideDatabase
+import com.myride.vehicletracker.data.local.RecordCategories
+import com.myride.vehicletracker.data.local.ReminderEntity
+import com.myride.vehicletracker.data.local.ThemeMode
+import com.myride.vehicletracker.data.local.ThemePreferences
+import com.myride.vehicletracker.data.local.VehicleEntity
+import com.myride.vehicletracker.data.local.VehicleRecord
+import com.myride.vehicletracker.data.repository.CsvExporter
+import com.myride.vehicletracker.data.repository.DataImporter
+import com.myride.vehicletracker.data.repository.SyncRepository
+import com.myride.vehicletracker.domain.TimeRangeFilter
+import com.myride.vehicletracker.ui.AppTab
+import com.myride.vehicletracker.ui.MyRideUiState
+import com.myride.vehicletracker.ui.MyRideViewModel
+import com.myride.vehicletracker.ui.components.DrivvoSpeedDialFab
+import com.myride.vehicletracker.ui.components.MyRideBottomBar
+import com.myride.vehicletracker.ui.components.MyRideTopBar
+import com.myride.vehicletracker.ui.components.RecordEditorSheet
+import com.myride.vehicletracker.ui.components.ReminderEditorDialog
+import com.myride.vehicletracker.ui.components.SettingsSheet
+import com.myride.vehicletracker.ui.components.VehicleEditorDialog
+import com.myride.vehicletracker.ui.screens.GarageScreen
+import com.myride.vehicletracker.ui.screens.RemindersScreen
+import com.myride.vehicletracker.ui.screens.ReportsScreen
+import com.myride.vehicletracker.ui.screens.TimelineScreen
+import com.myride.vehicletracker.ui.screens.WelcomeAddVehicleScreen
+import com.myride.vehicletracker.ui.theme.MyRideTheme
+import com.myride.vehicletracker.ui.theme.resolveDarkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.BLACK),
+            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+        )
+        FirebaseApp.initializeApp(this)
+        val db = MyRideDatabase.get(this)
+        val repository = SyncRepository(
+            vehicleDao = db.vehicles(),
+            recordDao = db.records(),
+            reminderDao = db.reminders(),
+        )
+        val themePreferences = ThemePreferences(this)
+        setContent {
+            val viewModel: MyRideViewModel = viewModel(
+                factory = MyRideViewModel.Factory(repository, themePreferences)
+            )
+            MyRideApp(
+                viewModel = viewModel,
+                onApplySystemBars = { isDark ->
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isDark) {
+                            SystemBarStyle.dark(Color.BLACK)
+                        } else {
+                            SystemBarStyle.light(Color.WHITE, Color.BLACK)
+                        },
+                        navigationBarStyle = if (isDark) {
+                            SystemBarStyle.dark(Color.BLACK)
+                        } else {
+                            SystemBarStyle.light(Color.WHITE, Color.BLACK)
+                        }
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun MyRideApp(
+    viewModel: MyRideViewModel,
+    onApplySystemBars: (Boolean) -> Unit = {}
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var lastShownStatus by remember { mutableStateOf(state.statusMessage) }
+    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
+
+    val isDark = resolveDarkTheme(state.themeMode)
+    LaunchedEffect(isDark) {
+        onApplySystemBars(isDark)
+    }
+
+    val saveCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val content = pendingCsvContent
+        pendingCsvContent = null
+        if (uri != null && content != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    CsvExporter.writeCsvToUri(context, uri, content)
+                }
+                snackbarHostState.showSnackbar(
+                    if (ok) "CSV file saved successfully." else "Failed to save CSV file."
+                )
+            }
+        }
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    DataImporter.importFromUri(
+                        context = context,
+                        uri = uri,
+                        existingVehicles = state.vehicles,
+                        defaultVehicleId = state.selectedVehicle?.id
+                    )
+                }
+                viewModel.importParsedData(result)
+            }
+        }
+    }
+
+    LaunchedEffect(state.statusMessage) {
+        if (state.statusMessage != lastShownStatus) {
+            lastShownStatus = state.statusMessage
+            snackbarHostState.showSnackbar(state.statusMessage)
+        }
+    }
+
+    MyRideScaffold(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onSelectTab = viewModel::selectTab,
+        onSelectVehicle = viewModel::selectVehicle,
+        onSelectThemeMode = viewModel::setThemeMode,
+        onSyncNow = viewModel::syncNow,
+        onSearchChange = viewModel::updateSearchQuery,
+        onCategoryChange = viewModel::selectCategoryFilter,
+        onTimeRangeChange = viewModel::selectTimeRange,
+        onSaveRecord = viewModel::saveRecord,
+        onDeleteRecord = viewModel::deleteRecord,
+        onSaveVehicle = viewModel::saveVehicle,
+        onDeleteVehicle = viewModel::deleteVehicle,
+        onSaveReminder = viewModel::saveReminder,
+        onDeleteReminder = viewModel::deleteReminder,
+        onCompleteReminder = viewModel::completeReminder,
+        onSignIn = viewModel::signIn,
+        onCreateAccount = viewModel::createAccount,
+        onSignOut = viewModel::signOut,
+        onDownloadReportCsv = {
+            val vehicle = state.selectedVehicle
+            if (vehicle != null) {
+                pendingCsvContent = CsvExporter.buildVehicleReportCsv(
+                    vehicle = vehicle,
+                    vehicleRecords = state.vehicleRecords,
+                    stats = state.dashboardStats,
+                    timeRange = state.timeRange
+                )
+                saveCsvLauncher.launch(
+                    CsvExporter.suggestedReportFileName(vehicle, state.timeRange)
+                )
+            }
+        },
+        onExportCsv = {
+            val ok = CsvExporter.shareCsv(context, state.vehicles, state.allRecords)
+            if (!ok) {
+                scope.launch { snackbarHostState.showSnackbar("Unable to export CSV right now.") }
+            }
+        },
+        onDownloadTemplateCsv = {
+            pendingCsvContent = CsvExporter.buildImportTemplateCsv(state.selectedVehicle?.name)
+            saveCsvLauncher.launch("MyRide_Import_Template.csv")
+        },
+        onImportDataFile = {
+            importFileLauncher.launch(
+                arrayOf(
+                    "text/csv",
+                    "text/comma-separated-values",
+                    "application/csv",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/vnd.ms-excel",
+                    "*/*"
+                )
+            )
+        }
+    )
+}
+
+@Composable
+fun MyRideScaffold(
+    state: MyRideUiState,
+    snackbarHostState: SnackbarHostState,
+    onSelectTab: (AppTab) -> Unit,
+    onSelectVehicle: (String) -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSyncNow: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onCategoryChange: (String) -> Unit,
+    onTimeRangeChange: (TimeRangeFilter) -> Unit,
+    onSaveRecord: (VehicleRecord) -> Unit,
+    onDeleteRecord: (String) -> Unit,
+    onSaveVehicle: (VehicleEntity) -> Unit,
+    onDeleteVehicle: (String) -> Unit,
+    onSaveReminder: (ReminderEntity) -> Unit,
+    onDeleteReminder: (String) -> Unit,
+    onCompleteReminder: (ReminderEntity, Double, Boolean, Double) -> Unit,
+    onSignIn: (String, String) -> Unit,
+    onCreateAccount: (String, String) -> Unit,
+    onSignOut: () -> Unit,
+    onDownloadReportCsv: () -> Unit,
+    onExportCsv: () -> Unit,
+    onDownloadTemplateCsv: () -> Unit,
+    onImportDataFile: () -> Unit
+) {
+    var fabExpanded by remember { mutableStateOf(false) }
+    var editingRecord by remember { mutableStateOf<VehicleRecord?>(null) }
+    var addingRecordCategory by remember { mutableStateOf<String?>(null) }
+    var showVehicleEditor by remember { mutableStateOf(false) }
+    var editingVehicle by remember { mutableStateOf<VehicleEntity?>(null) }
+    var showReminderEditor by remember { mutableStateOf(false) }
+    var editingReminder by remember { mutableStateOf<ReminderEntity?>(null) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var hasAutoPromptedAddVehicle by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.isLoading, state.vehicles.isEmpty()) {
+        if (!state.isLoading && state.vehicles.isEmpty() && !hasAutoPromptedAddVehicle) {
+            hasAutoPromptedAddVehicle = true
+            editingVehicle = null
+            showVehicleEditor = true
+        }
+    }
+
+    val activeVehicle = state.selectedVehicle
+
+    MyRideTheme(themeMode = state.themeMode) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                MyRideTopBar(
+                    vehicles = state.vehicles,
+                    selectedVehicle = activeVehicle,
+                    currentOdometerKm = state.homeStats.currentOdometerKm,
+                    pendingSyncCount = state.pendingSyncCount,
+                    isSyncing = state.isSyncing,
+                    onSelectVehicle = {
+                        fabExpanded = false
+                        onSelectVehicle(it)
+                    },
+                    onSyncClick = onSyncNow,
+                    onAddVehicleClick = {
+                        editingVehicle = null
+                        showVehicleEditor = true
+                    },
+                    onSettingsClick = {
+                        fabExpanded = false
+                        showSettingsSheet = true
+                    }
+                )
+            },
+            bottomBar = {
+                MyRideBottomBar(
+                    selectedTab = state.selectedTab,
+                    dueReminderCount = state.dueReminderCount,
+                    onSelectTab = {
+                        fabExpanded = false
+                        onSelectTab(it)
+                    }
+                )
+            },
+            floatingActionButton = {
+                if (activeVehicle != null && state.selectedTab != AppTab.GARAGE) {
+                    DrivvoSpeedDialFab(
+                        isEv = activeVehicle.resolvedFuelType().isElectric,
+                        expanded = fabExpanded,
+                        onToggle = { fabExpanded = !fabExpanded },
+                        onQuickAddRecord = { category ->
+                            fabExpanded = false
+                            editingRecord = null
+                            addingRecordCategory = category
+                        },
+                        onQuickAddReminder = {
+                            fabExpanded = false
+                            editingReminder = null
+                            showReminderEditor = true
+                        }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when {
+                    state.isLoading -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    state.vehicles.isEmpty() && state.selectedTab != AppTab.GARAGE -> {
+                        WelcomeAddVehicleScreen(
+                            onAddVehicle = {
+                                editingVehicle = null
+                                showVehicleEditor = true
+                            },
+                            onGoToCloudSync = {
+                                onSelectTab(AppTab.GARAGE)
+                            }
+                        )
+                    }
+
+                    else -> when (state.selectedTab) {
+                        AppTab.TIMELINE -> TimelineScreen(
+                            vehicle = activeVehicle,
+                            records = state.filteredRecords,
+                            stats = state.homeStats,
+                            reminders = state.reminderEvaluations,
+                            searchQuery = state.searchQuery,
+                            categoryFilter = state.categoryFilter,
+                            onSearchChange = onSearchChange,
+                            onCategoryChange = onCategoryChange,
+                            onRecordClick = { record ->
+                                fabExpanded = false
+                                editingRecord = record
+                                addingRecordCategory = record.kind
+                            },
+                            onReminderBannerClick = {
+                                fabExpanded = false
+                                onSelectTab(AppTab.REMINDERS)
+                            }
+                        )
+
+                        AppTab.REPORTS -> ReportsScreen(
+                            vehicle = activeVehicle,
+                            stats = state.dashboardStats,
+                            timeRange = state.timeRange,
+                            onTimeRangeChange = onTimeRangeChange,
+                            onDownloadReportCsv = onDownloadReportCsv,
+                            onRecordClick = { record ->
+                                fabExpanded = false
+                                editingRecord = record
+                                addingRecordCategory = record.kind
+                            }
+                        )
+
+                        AppTab.REMINDERS -> RemindersScreen(
+                            evaluations = state.reminderEvaluations,
+                            currentOdometerKm = state.homeStats.currentOdometerKm,
+                            onAddReminder = {
+                                editingReminder = null
+                                showReminderEditor = true
+                            },
+                            onEditReminder = { reminder ->
+                                editingReminder = reminder
+                                showReminderEditor = true
+                            },
+                            onDeleteReminder = onDeleteReminder,
+                            onCompleteReminder = onCompleteReminder
+                        )
+
+                        AppTab.GARAGE -> GarageScreen(
+                            vehicles = state.vehicles,
+                            selectedVehicleId = activeVehicle?.id,
+                            allRecords = state.allRecords,
+                            themeMode = state.themeMode,
+                            userEmail = state.userEmail,
+                            isSyncing = state.isSyncing,
+                            pendingSyncCount = state.pendingSyncCount,
+                            statusMessage = state.statusMessage,
+                            onSelectThemeMode = onSelectThemeMode,
+                            onSelectVehicle = onSelectVehicle,
+                            onAddVehicle = {
+                                editingVehicle = null
+                                showVehicleEditor = true
+                            },
+                            onEditVehicle = { vehicle ->
+                                editingVehicle = vehicle
+                                showVehicleEditor = true
+                            },
+                            onDeleteVehicle = onDeleteVehicle,
+                            onSignIn = onSignIn,
+                            onCreateAccount = onCreateAccount,
+                            onSignOut = onSignOut,
+                            onSyncNow = onSyncNow,
+                            onExportCsv = onExportCsv,
+                            onDownloadTemplateCsv = onDownloadTemplateCsv,
+                            onImportDataFile = onImportDataFile
+                        )
+                    }
+                }
+            }
+        }
+
+        if (addingRecordCategory != null && activeVehicle != null) {
+            RecordEditorSheet(
+                vehicle = activeVehicle,
+                initialRecord = editingRecord,
+                initialCategory = addingRecordCategory ?: RecordCategories.FUEL,
+                lastKnownOdometerKm = state.homeStats.currentOdometerKm,
+                onDismiss = {
+                    addingRecordCategory = null
+                    editingRecord = null
+                },
+                onSave = { record ->
+                    onSaveRecord(record)
+                    addingRecordCategory = null
+                    editingRecord = null
+                },
+                onDelete = { id ->
+                    onDeleteRecord(id)
+                    addingRecordCategory = null
+                    editingRecord = null
+                }
+            )
+        }
+
+        if (showVehicleEditor) {
+            VehicleEditorDialog(
+                initialVehicle = editingVehicle,
+                onDismiss = {
+                    showVehicleEditor = false
+                    editingVehicle = null
+                },
+                onSave = { vehicle ->
+                    onSaveVehicle(vehicle)
+                    showVehicleEditor = false
+                    editingVehicle = null
+                }
+            )
+        }
+
+        if (showReminderEditor && activeVehicle != null) {
+            ReminderEditorDialog(
+                vehicle = activeVehicle,
+                currentOdometerKm = state.homeStats.currentOdometerKm,
+                initialReminder = editingReminder,
+                onDismiss = {
+                    showReminderEditor = false
+                    editingReminder = null
+                },
+                onSave = { reminder ->
+                    onSaveReminder(reminder)
+                    showReminderEditor = false
+                    editingReminder = null
+                }
+            )
+        }
+
+        if (showSettingsSheet) {
+            SettingsSheet(
+                themeMode = state.themeMode,
+                onSelectThemeMode = onSelectThemeMode,
+                onDismiss = { showSettingsSheet = false }
+            )
+        }
+    }
+}

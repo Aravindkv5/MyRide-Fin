@@ -1,0 +1,38 @@
+# Gradle & Build outputs
+.gradle/
+build/
+app/build/
+.kotlin/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Local configuration & signing keys
+local.properties
+*.jks
+*.keystore
+
+# Android Studio / IntelliJ IDEA user-specific files
+.idea/caches/
+.idea/workspace.xml
+.idea/deploymentTargetSelector.xml
+.idea/deviceManager.xml
+.idea/appInsightsSettings.xml
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/dictionaries
+.idea/shelf/
+*.iml
+captures/
+.navigation/
+.externalNativeBuild/
+.cxx/
+
+# Firebase credentials (remove this line only if your repository is private and you intend to store it)
+app/google-services.json
+
+# OS files
+.DS_Store
+Thumbs.db
