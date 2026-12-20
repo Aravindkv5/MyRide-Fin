@@ -10,6 +10,8 @@ import com.myride.vehicletracker.data.repository.DataImporter
 import com.myride.vehicletracker.domain.ReminderUrgency
 import com.myride.vehicletracker.domain.TimeRangeFilter
 import com.myride.vehicletracker.domain.VehicleAnalytics
+import com.myride.vehicletracker.ui.components.FuelInputField
+import com.myride.vehicletracker.ui.components.recalculateFuelFields
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -391,5 +393,56 @@ class VehicleAnalyticsTest {
             invoiceName = "service_bill.pdf"
         )
         assertEquals("service_bill.pdf", serviceRecord.invoiceName)
+    }
+
+    @Test
+    fun recalculateFuelFields_computesAnyMissingThirdValue() {
+        // 1. Quantity + Price -> Total
+        val fromQtyAndPrice = recalculateFuelFields(
+            edited = FuelInputField.UNIT_PRICE,
+            newValue = "100",
+            currentQty = "10",
+            currentPrice = "",
+            currentTotal = "",
+            currentAutoField = null
+        )
+        assertEquals("1000.00", fromQtyAndPrice.total)
+        assertEquals(FuelInputField.TOTAL, fromQtyAndPrice.autoField)
+
+        // 2. Price + Total -> Quantity
+        val fromPriceAndTotal = recalculateFuelFields(
+            edited = FuelInputField.TOTAL,
+            newValue = "1050",
+            currentQty = "",
+            currentPrice = "105",
+            currentTotal = "",
+            currentAutoField = null
+        )
+        assertEquals("10.00", fromPriceAndTotal.quantity)
+        assertEquals(FuelInputField.QUANTITY, fromPriceAndTotal.autoField)
+
+        // 3. Quantity + Total -> Unit Price
+        val fromQtyAndTotal = recalculateFuelFields(
+            edited = FuelInputField.QUANTITY,
+            newValue = "10",
+            currentQty = "",
+            currentPrice = "",
+            currentTotal = "1025",
+            currentAutoField = null
+        )
+        assertEquals("102.50", fromQtyAndTotal.unitPrice)
+        assertEquals(FuelInputField.UNIT_PRICE, fromQtyAndTotal.autoField)
+
+        // 4. Editing Quantity when Unit Price was auto-calculated updates Unit Price (keeps manual Total)
+        val updateManualQty = recalculateFuelFields(
+            edited = FuelInputField.QUANTITY,
+            newValue = "20",
+            currentQty = "10",
+            currentPrice = "102.50",
+            currentTotal = "1025",
+            currentAutoField = FuelInputField.UNIT_PRICE
+        )
+        assertEquals("51.25", updateManualQty.unitPrice)
+        assertEquals("1025", updateManualQty.total)
     }
 }

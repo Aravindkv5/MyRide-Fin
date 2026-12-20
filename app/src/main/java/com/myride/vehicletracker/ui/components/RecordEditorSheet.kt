@@ -147,12 +147,21 @@ fun RecordEditorSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val fieldShape = RoundedCornerShape(14.dp)
 
-    fun recalculateTotalFromQtyAndPrice(qStr: String, pStr: String) {
-        val q = qStr.toDoubleOrNull()
-        val p = pStr.toDoubleOrNull()
-        if (q != null && p != null && q > 0 && p > 0) {
-            totalAmount = "%.2f".format(Locale.ENGLISH, q * p)
-        }
+    var autoField by remember { mutableStateOf<FuelInputField?>(null) }
+
+    fun applyFuelEdit(edited: FuelInputField, newValue: String) {
+        val updated = recalculateFuelFields(
+            edited = edited,
+            newValue = newValue,
+            currentQty = quantity,
+            currentPrice = unitPrice,
+            currentTotal = totalAmount,
+            currentAutoField = autoField
+        )
+        quantity = updated.quantity
+        unitPrice = updated.unitPrice
+        totalAmount = updated.total
+        autoField = updated.autoField
     }
 
     ModalBottomSheet(
@@ -251,11 +260,11 @@ fun RecordEditorSheet(
                         ) {
                             OutlinedTextField(
                                 value = quantity,
-                                onValueChange = {
-                                    quantity = it
-                                    recalculateTotalFromQtyAndPrice(it, unitPrice)
-                                },
+                                onValueChange = { applyFuelEdit(FuelInputField.QUANTITY, it) },
                                 label = { Text("${fuelType.unitLabel} (${fuelType.shortUnit})") },
+                                supportingText = if (autoField == FuelInputField.QUANTITY) {
+                                    { Text("Auto-calculated") }
+                                } else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 shape = fieldShape,
@@ -263,11 +272,11 @@ fun RecordEditorSheet(
                             )
                             OutlinedTextField(
                                 value = unitPrice,
-                                onValueChange = {
-                                    unitPrice = it
-                                    recalculateTotalFromQtyAndPrice(quantity, it)
-                                },
+                                onValueChange = { applyFuelEdit(FuelInputField.UNIT_PRICE, it) },
                                 label = { Text("Price / ${fuelType.shortUnit} (₹)") },
+                                supportingText = if (autoField == FuelInputField.UNIT_PRICE) {
+                                    { Text("Auto-calculated") }
+                                } else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 shape = fieldShape,
@@ -278,8 +287,16 @@ fun RecordEditorSheet(
 
                     OutlinedTextField(
                         value = totalAmount,
-                        onValueChange = { totalAmount = it },
+                        onValueChange = {
+                            if (isEnergy) applyFuelEdit(FuelInputField.TOTAL, it)
+                            else totalAmount = it
+                        },
                         label = { Text("Total amount (₹)") },
+                        supportingText = if (isEnergy && autoField == FuelInputField.TOTAL) {
+                            { Text("Auto-calculated") }
+                        } else if (isEnergy) {
+                            { Text("Enter any 2 of ${fuelType.shortUnit}, Price, or Total") }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = fieldShape,
@@ -588,3 +605,86 @@ fun RecordEditorSheet(
 
 private fun formatNum(value: Double): String =
     if (value % 1.0 == 0.0) value.toLong().toString() else "%.2f".format(Locale.ENGLISH, value)
+
+enum class FuelInputField {
+    QUANTITY,
+    UNIT_PRICE,
+    TOTAL
+}
+
+data class FuelCalculationState(
+    val quantity: String,
+    val unitPrice: String,
+    val total: String,
+    val autoField: FuelInputField?
+)
+
+/**
+ * Given an edit to any one of Quantity, Unit Price, or Total Amount,
+ * automatically computes the missing or previously auto-calculated third field.
+ */
+fun recalculateFuelFields(
+    edited: FuelInputField,
+    newValue: String,
+    currentQty: String,
+    currentPrice: String,
+    currentTotal: String,
+    currentAutoField: FuelInputField?
+): FuelCalculationState {
+    var qty = if (edited == FuelInputField.QUANTITY) newValue else currentQty
+    var price = if (edited == FuelInputField.UNIT_PRICE) newValue else currentPrice
+    var total = if (edited == FuelInputField.TOTAL) newValue else currentTotal
+    var nextAuto: FuelInputField? = if (currentAutoField == edited) null else currentAutoField
+
+    val q = qty.toDoubleOrNull()?.takeIf { it > 0.0 }
+    val p = price.toDoubleOrNull()?.takeIf { it > 0.0 }
+    val t = total.toDoubleOrNull()?.takeIf { it > 0.0 }
+
+    fun fmt(v: Double) = "%.2f".format(Locale.ENGLISH, v)
+
+    when (edited) {
+        FuelInputField.QUANTITY -> {
+            when {
+                q != null && p != null && (t == null || nextAuto == FuelInputField.TOTAL || nextAuto == null) -> {
+                    total = fmt(q * p)
+                    nextAuto = FuelInputField.TOTAL
+                }
+                q != null && t != null && (p == null || nextAuto == FuelInputField.UNIT_PRICE) -> {
+                    price = fmt(t / q)
+                    nextAuto = FuelInputField.UNIT_PRICE
+                }
+            }
+        }
+        FuelInputField.UNIT_PRICE -> {
+            when {
+                p != null && q != null && (t == null || nextAuto == FuelInputField.TOTAL || nextAuto == null) -> {
+                    total = fmt(q * p)
+                    nextAuto = FuelInputField.TOTAL
+                }
+                p != null && t != null && (q == null || nextAuto == FuelInputField.QUANTITY) -> {
+                    qty = fmt(t / p)
+                    nextAuto = FuelInputField.QUANTITY
+                }
+            }
+        }
+        FuelInputField.TOTAL -> {
+            when {
+                t != null && p != null && (q == null || nextAuto == FuelInputField.QUANTITY || nextAuto == null) -> {
+                    qty = fmt(t / p)
+                    nextAuto = FuelInputField.QUANTITY
+                }
+                t != null && q != null && (p == null || nextAuto == FuelInputField.UNIT_PRICE) -> {
+                    price = fmt(t / q)
+                    nextAuto = FuelInputField.UNIT_PRICE
+                }
+            }
+        }
+    }
+
+    return FuelCalculationState(
+        quantity = qty,
+        unitPrice = price,
+        total = total,
+        autoField = nextAuto
+    )
+}
