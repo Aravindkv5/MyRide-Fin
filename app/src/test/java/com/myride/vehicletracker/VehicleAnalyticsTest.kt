@@ -375,4 +375,21 @@ class VehicleAnalyticsTest {
         assertEquals(7000.0, statsCrossYear.lifetimeSpend, 0.01)
         assertEquals(5900.0, statsCrossYear.thisYearSpend, 0.01)
     }
+
+    @Test
+    fun recordCategories_supportsInvoiceOnlyForServiceAndAccessories() {
+        assertTrue(RecordCategories.supportsInvoice(RecordCategories.SERVICE))
+        assertTrue(RecordCategories.supportsInvoice(RecordCategories.ACCESSORIES))
+        assertTrue(!RecordCategories.supportsInvoice(RecordCategories.FUEL))
+        assertTrue(!RecordCategories.supportsInvoice(RecordCategories.CHARGING))
+
+        val serviceRecord = VehicleRecord(
+            vehicleId = "gixxer",
+            kind = RecordCategories.SERVICE,
+            amount = 1450.0,
+            invoicePath = "/data/user/0/com.myride.vehicletracker/files/invoices/bill.pdf",
+            invoiceName = "service_bill.pdf"
+        )
+        assertEquals("service_bill.pdf", serviceRecord.invoiceName)
+    }
 }

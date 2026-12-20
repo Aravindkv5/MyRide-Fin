@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,7 @@ import com.myride.vehicletracker.data.local.FuelType
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.VehicleEntity
 import com.myride.vehicletracker.data.local.VehicleRecord
+import com.myride.vehicletracker.data.repository.InvoiceStorage
 import com.myride.vehicletracker.domain.EfficiencyPoint
 import com.myride.vehicletracker.domain.ReminderEvaluation
 import com.myride.vehicletracker.domain.ReminderUrgency
@@ -483,6 +486,7 @@ private fun TimelineRecordRow(
     showConnector: Boolean,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val accent = categoryColor(record.kind)
     val icon = categoryIcon(record.kind)
 
@@ -641,6 +645,32 @@ private fun TimelineRecordRow(
                             containerColor = MyRideColors.FuelAmber.copy(alpha = 0.16f),
                             contentColor = MyRideColors.FuelAmber
                         )
+                    }
+                    if (record.invoicePath.isNotBlank()) {
+                        Surface(
+                            onClick = { InvoiceStorage.openInvoice(context, record.invoicePath) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = "Open invoice",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Invoice",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
 

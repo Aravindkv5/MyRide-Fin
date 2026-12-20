@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.LocalGasStation
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +68,7 @@ import com.myride.vehicletracker.data.local.FuelType
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.VehicleEntity
 import com.myride.vehicletracker.data.local.VehicleRecord
+import com.myride.vehicletracker.data.repository.InvoiceStorage
 import com.myride.vehicletracker.domain.CategorySpend
 import com.myride.vehicletracker.domain.EfficiencyPoint
 import com.myride.vehicletracker.domain.MonthlyExpenseBucket
@@ -802,6 +805,7 @@ private fun ExpenseBreakdownCard(
     onClearCategory: () -> Unit,
     onRecordClick: (VehicleRecord) -> Unit
 ) {
+    val context = LocalContext.current
     val matchingRecords = remember(scopedRecords, selectedCategory) {
         if (selectedCategory == null) emptyList()
         else scopedRecords.filter {
@@ -1062,12 +1066,39 @@ private fun ExpenseBreakdownCard(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Text(
-                                        text = Formatters.inr(record.amount),
-                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = Formatters.inr(record.amount),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (record.invoicePath.isNotBlank()) {
+                                            Surface(
+                                                onClick = { InvoiceStorage.openInvoice(context, record.invoicePath) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Description,
+                                                        contentDescription = "Open invoice",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(11.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Invoice",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

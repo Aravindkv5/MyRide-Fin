@@ -216,7 +216,10 @@ class SyncRepository(
 
             val localRecords = recordDao.allRaw().associateBy { it.id }
             val remoteRecords = userDoc.collection("records").get().await().documents
-                .mapNotNull { doc -> recordFromMap(doc.id, doc.data) }
+                .mapNotNull { doc ->
+                    val existing = localRecords[doc.id]
+                    recordFromMap(doc.id, doc.data, existing?.invoicePath ?: "")
+                }
             val recordsToSave = remoteRecords.filter { remote ->
                 val local = localRecords[remote.id]
                 local == null || remote.updatedAt > local.updatedAt
@@ -315,6 +318,7 @@ class SyncRepository(
         "paymentMethod" to paymentMethod,
         "isFullTank" to isFullTank,
         "missedPrevious" to missedPrevious,
+        "invoiceName" to invoiceName,
         "isDeleted" to isDeleted,
         "updatedAt" to updatedAt
     )
@@ -360,7 +364,11 @@ class SyncRepository(
         )
     }
 
-    private fun recordFromMap(docId: String, data: Map<String, Any?>?): VehicleRecord? {
+    private fun recordFromMap(
+        docId: String,
+        data: Map<String, Any?>?,
+        localInvoicePath: String = ""
+    ): VehicleRecord? {
         if (data == null) return null
         return VehicleRecord(
             id = (data["id"] as? String)?.takeIf { it.isNotBlank() } ?: docId,
@@ -378,6 +386,8 @@ class SyncRepository(
             paymentMethod = data["paymentMethod"] as? String ?: "UPI",
             isFullTank = data["isFullTank"] as? Boolean ?: true,
             missedPrevious = data["missedPrevious"] as? Boolean ?: false,
+            invoicePath = localInvoicePath,
+            invoiceName = data["invoiceName"] as? String ?: "",
             isDeleted = data["isDeleted"] as? Boolean ?: false,
             syncPending = false
         )

@@ -1,5 +1,7 @@
 package com.myride.vehicletracker.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,14 +11,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -24,6 +31,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -38,21 +46,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.myride.vehicletracker.data.local.FuelType
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.VehicleEntity
 import com.myride.vehicletracker.data.local.VehicleRecord
+import com.myride.vehicletracker.data.repository.InvoiceStorage
 import com.myride.vehicletracker.ui.theme.Formatters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +84,10 @@ fun RecordEditorSheet(
     val fuelType = vehicle.resolvedFuelType()
     val categories = remember(fuelType) { RecordCategories.allForVehicle(fuelType) }
     val paymentMethods = remember { listOf("UPI", "Cash", "Card", "FASTag", "Wallet") }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val recordId = remember(initialRecord) { initialRecord?.id ?: UUID.randomUUID().toString() }
 
     var kind by remember { mutableStateOf(initialRecord?.kind ?: initialCategory) }
     var date by remember { mutableStateOf(initialRecord?.date ?: LocalDate.now().toString()) }
@@ -97,9 +117,33 @@ fun RecordEditorSheet(
     var isFullTank by remember { mutableStateOf(initialRecord?.isFullTank ?: true) }
     var missedPrevious by remember { mutableStateOf(initialRecord?.missedPrevious ?: false) }
     var notes by remember { mutableStateOf(initialRecord?.notes ?: "") }
+    var invoicePath by remember { mutableStateOf(initialRecord?.invoicePath ?: "") }
+    var invoiceName by remember { mutableStateOf(initialRecord?.invoiceName ?: "") }
     var showDatePicker by remember { mutableStateOf(false) }
 
+    val invoicePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    InvoiceStorage.saveInvoice(context, recordId, uri)
+                }
+                if (saved != null) {
+                    if (invoicePath.isNotBlank() && invoicePath != initialRecord?.invoicePath) {
+                        withContext(Dispatchers.IO) {
+                            InvoiceStorage.deleteInvoiceIfOwned(context, invoicePath)
+                        }
+                    }
+                    invoicePath = saved.path
+                    invoiceName = saved.displayName
+                }
+            }
+        }
+    }
+
     val isEnergy = RecordCategories.isEnergyKind(kind)
+    val supportsInvoice = RecordCategories.supportsInvoice(kind)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val fieldShape = RoundedCornerShape(14.dp)
 
@@ -341,6 +385,108 @@ fun RecordEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (supportsInvoice) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Invoice / Receipt",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (invoicePath.isBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    invoicePicker.launch(arrayOf("application/pdf", "image/*"))
+                                },
+                                shape = fieldShape,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Upload Invoice (PDF / Image)")
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = invoiceName.ifBlank { "Attached invoice" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { InvoiceStorage.openInvoice(context, invoicePath) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "View invoice",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("View")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val oldPath = invoicePath
+                                        invoicePath = ""
+                                        invoiceName = ""
+                                        if (oldPath != initialRecord?.invoicePath) {
+                                            scope.launch(Dispatchers.IO) {
+                                                InvoiceStorage.deleteInvoiceIfOwned(context, oldPath)
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove invoice",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    invoicePicker.launch(arrayOf("application/pdf", "image/*"))
+                                },
+                                shape = fieldShape,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Replace Invoice")
+                            }
+                        }
+                    }
+                }
+            }
+
             val odoVal = odometer.toDoubleOrNull()
             val qtyVal = quantity.toDoubleOrNull() ?: 0.0
             val priceVal = unitPrice.toDoubleOrNull() ?: 0.0
@@ -367,7 +513,14 @@ fun RecordEditorSheet(
                 }
                 Button(
                     onClick = {
-                        val finalRecord = (initialRecord ?: VehicleRecord(vehicleId = vehicle.id)).copy(
+                        val oldPath = initialRecord?.invoicePath.orEmpty()
+                        if (oldPath.isNotBlank() && oldPath != invoicePath) {
+                            scope.launch(Dispatchers.IO) {
+                                InvoiceStorage.deleteInvoiceIfOwned(context, oldPath)
+                            }
+                        }
+                        val finalRecord = (initialRecord ?: VehicleRecord(id = recordId, vehicleId = vehicle.id)).copy(
+                            id = recordId,
                             vehicleId = vehicle.id,
                             kind = kind,
                             date = date.trim(),
@@ -380,6 +533,8 @@ fun RecordEditorSheet(
                             paymentMethod = paymentMethod,
                             isFullTank = if (isEnergy) isFullTank else true,
                             missedPrevious = if (isEnergy) missedPrevious else false,
+                            invoicePath = if (supportsInvoice) invoicePath else "",
+                            invoiceName = if (supportsInvoice) invoiceName else "",
                             notes = notes.trim()
                         )
                         onSave(finalRecord)

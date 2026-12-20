@@ -74,6 +74,9 @@ object RecordCategories {
 
     fun isMaintenanceKind(kind: String): Boolean =
         kind.equals(SERVICE, ignoreCase = true) || kind.equals(REPAIR, ignoreCase = true)
+
+    fun supportsInvoice(kind: String): Boolean =
+        kind.equals(SERVICE, ignoreCase = true) || kind.equals(ACCESSORIES, ignoreCase = true)
 }
 
 @Entity(tableName = "vehicles")
@@ -126,6 +129,8 @@ data class VehicleRecord(
     val paymentMethod: String = "UPI",
     val isFullTank: Boolean = true,
     val missedPrevious: Boolean = false,
+    val invoicePath: String = "",
+    val invoiceName: String = "",
     val isDeleted: Boolean = false,
     val syncPending: Boolean = true
 )

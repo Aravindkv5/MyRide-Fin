@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [VehicleEntity::class, VehicleRecord::class, ReminderEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MyRideDatabase : RoomDatabase() {
@@ -40,6 +40,13 @@ abstract class MyRideDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE vehicles ADD COLUMN vehicleType TEXT NOT NULL DEFAULT 'CAR'")
                 db.execSQL("ALTER TABLE vehicles ADD COLUMN imagePath TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vehicle_records ADD COLUMN invoicePath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE vehicle_records ADD COLUMN invoiceName TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -119,7 +126,7 @@ abstract class MyRideDatabase : RoomDatabase() {
                     MyRideDatabase::class.java,
                     "myride.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
