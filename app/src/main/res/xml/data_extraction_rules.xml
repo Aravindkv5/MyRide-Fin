@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="myride.db" />
+        <exclude domain="database" path="myride.db-wal" />
+        <exclude domain="database" path="myride.db-shm" />
+        <exclude domain="file" path="invoices/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="myride_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

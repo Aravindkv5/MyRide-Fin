@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [VehicleEntity::class, VehicleRecord::class, ReminderEntity::class],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class MyRideDatabase : RoomDatabase() {
     abstract fun vehicles(): VehicleDao

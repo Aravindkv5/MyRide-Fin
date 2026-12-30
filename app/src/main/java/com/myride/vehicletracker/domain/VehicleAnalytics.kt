@@ -27,6 +27,14 @@ data class EfficiencyPoint(
     val costPerKm: Double
 )
 
+data class FuelPricePoint(
+    val recordId: String,
+    val date: String,
+    val unitPrice: Double,
+    val quantity: Double,
+    val place: String
+)
+
 data class MonthlyExpenseBucket(
     val yearMonth: YearMonth,
     val label: String,
@@ -79,7 +87,8 @@ data class VehicleDashboardStats(
     val categoryBreakdown: List<CategorySpend>,
     val scopedRecords: List<VehicleRecord>,
     val monthlySummaries: Map<YearMonth, MonthlyTimelineSummary> = emptyMap(),
-    val outlierRecordIds: Set<String> = emptySet()
+    val outlierRecordIds: Set<String> = emptySet(),
+    val fuelPricePoints: List<FuelPricePoint> = emptyList()
 )
 
 enum class ReminderUrgency {
@@ -240,6 +249,25 @@ object VehicleAnalytics {
         }.mapTo(mutableSetOf()) { it.recordId }
     }
 
+    fun computeFuelPricePoints(records: List<VehicleRecord>): List<FuelPricePoint> {
+        return records
+            .filter { RecordCategories.isEnergyKind(it.kind) && it.unitPrice > 0.0 }
+            .sortedWith(
+                compareBy<VehicleRecord> { it.date }
+                    .thenBy { it.odometerKm }
+                    .thenBy { it.updatedAt }
+            )
+            .map { r ->
+                FuelPricePoint(
+                    recordId = r.id,
+                    date = r.date,
+                    unitPrice = r.unitPrice,
+                    quantity = r.quantity,
+                    place = r.place
+                )
+            }
+    }
+
     fun computeStats(
         vehicle: VehicleEntity?,
         allVehicleRecords: List<VehicleRecord>,
@@ -366,7 +394,8 @@ object VehicleAnalytics {
             categoryBreakdown = categoryBreakdown,
             scopedRecords = sortedScopedRecords,
             monthlySummaries = monthlySummaries,
-            outlierRecordIds = outlierIds
+            outlierRecordIds = outlierIds,
+            fuelPricePoints = computeFuelPricePoints(scopedRecords)
         )
     }
 

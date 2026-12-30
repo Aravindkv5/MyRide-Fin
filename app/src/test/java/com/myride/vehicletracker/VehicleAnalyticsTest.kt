@@ -539,4 +539,70 @@ class VehicleAnalyticsTest {
         val stats3M = VehicleAnalytics.computeStats(gixxer, records, TimeRangeFilter.LAST_90_DAYS, today)
         assertTrue(stats3M.monthlyBuckets.size <= 6)
     }
+
+    @Test
+    fun fuelPricePoints_extractsSortedEnergyUnitRates() {
+        val records = listOf(
+            VehicleRecord(id = "p2", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-02-10", quantity = 5.0, unitPrice = 106.5, amount = 532.5, place = "Shell"),
+            VehicleRecord(id = "p1", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-01-10", quantity = 6.0, unitPrice = 102.0, amount = 612.0, place = "HP"),
+            VehicleRecord(id = "s1", vehicleId = "gixxer", kind = RecordCategories.SERVICE, date = "2026-01-15", unitPrice = 0.0, amount = 1200.0)
+        )
+        val pts = VehicleAnalytics.computeFuelPricePoints(records)
+        assertEquals(2, pts.size)
+        assertEquals("p1", pts[0].recordId)
+        assertEquals(102.0, pts[0].unitPrice, 0.01)
+        assertEquals("HP", pts[0].place)
+        assertEquals("p2", pts[1].recordId)
+        assertEquals(106.5, pts[1].unitPrice, 0.01)
+    }
+
+    @Test
+    fun csvExportAndImport_preservesMissedPreviousAndInvoiceName() {
+        val rec = VehicleRecord(
+            id = "c1",
+            vehicleId = "gixxer",
+            kind = RecordCategories.FUEL,
+            date = "2026-03-05",
+            odometerKm = 12000.0,
+            quantity = 8.0,
+            unitPrice = 104.0,
+            amount = 832.0,
+            isFullTank = true,
+            missedPrevious = true,
+            place = "IOCL",
+            paymentMethod = "UPI",
+            invoiceName = "receipt_mar.pdf",
+            notes = "Trip refill"
+        )
+        val csv = CsvExporter.buildCsvContent(listOf(gixxer), listOf(rec))
+        assertTrue(csv.contains("MissedPrevious"))
+        assertTrue(csv.contains("InvoiceName"))
+
+        val parsed = DataImporter.parseRowsToEntities(
+            rows = DataImporter.parseCsvRows(csv),
+            existingVehicles = listOf(gixxer),
+            defaultVehicleId = gixxer.id
+        )
+        assertNull(parsed.errorMessage)
+        assertEquals(1, parsed.records.size)
+        assertTrue(parsed.records[0].missedPrevious)
+        assertEquals("receipt_mar.pdf", parsed.records[0].invoiceName)
+    }
+
+    @Test
+    fun formatters_respectsCurrencyAndDistanceUnitsAndRestoresDefaults() {
+        val prevCurrency = com.myride.vehicletracker.ui.theme.Formatters.currency
+        val prevUnit = com.myride.vehicletracker.ui.theme.Formatters.distanceUnit
+        try {
+            com.myride.vehicletracker.ui.theme.Formatters.configure(
+                com.myride.vehicletracker.data.local.CurrencyOption.USD,
+                com.myride.vehicletracker.data.local.DistanceUnit.MI
+            )
+            assertEquals("$1,234.50", com.myride.vehicletracker.ui.theme.Formatters.inr(1234.5, 2))
+            assertTrue(com.myride.vehicletracker.ui.theme.Formatters.km(100.0).endsWith("mi"))
+            assertTrue(com.myride.vehicletracker.ui.theme.Formatters.efficiency(40.0, "L").endsWith("mi/L"))
+        } finally {
+            com.myride.vehicletracker.ui.theme.Formatters.configure(prevCurrency, prevUnit)
+        }
+    }
 }

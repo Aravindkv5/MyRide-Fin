@@ -9,17 +9,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -30,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.myride.vehicletracker.BuildConfig
+import com.myride.vehicletracker.data.local.CurrencyOption
+import com.myride.vehicletracker.data.local.DistanceUnit
 import com.myride.vehicletracker.data.local.ThemeMode
 
 @Composable
@@ -100,7 +107,14 @@ fun DisplayModeSelector(
 @Composable
 fun SettingsSheet(
     themeMode: ThemeMode,
+    currency: CurrencyOption,
+    distanceUnit: DistanceUnit,
+    biometricLockEnabled: Boolean,
+    biometricAvailable: Boolean,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectCurrency: (CurrencyOption) -> Unit,
+    onSelectDistanceUnit: (DistanceUnit) -> Unit,
+    onToggleBiometricLock: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -111,6 +125,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -120,6 +135,7 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
+
             Text(
                 text = "DISPLAY MODE",
                 style = MaterialTheme.typography.labelMedium,
@@ -139,10 +155,102 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
             HorizontalDivider(
-                modifier = Modifier.padding(vertical = 4.dp),
+                modifier = Modifier.padding(vertical = 2.dp),
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
             )
+
+            Text(
+                text = "CURRENCY & UNITS",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CurrencyOption.entries.forEach { opt ->
+                    FilterChip(
+                        selected = currency == opt,
+                        onClick = { onSelectCurrency(opt) },
+                        label = { Text(opt.symbol + " " + opt.code, maxLines = 1) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DistanceUnit.entries.forEach { unit ->
+                    FilterChip(
+                        selected = distanceUnit == unit,
+                        onClick = { onSelectDistanceUnit(unit) },
+                        label = { Text(unit.label, maxLines = 1) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 2.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            )
+
+            Text(
+                text = "PRIVACY",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column {
+                        Text(
+                            text = "App Lock",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (biometricAvailable) {
+                                "Require fingerprint or device lock when opening MyRide"
+                            } else {
+                                "Set up a screen lock or biometric on this device first"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = biometricLockEnabled,
+                    onCheckedChange = onToggleBiometricLock,
+                    enabled = biometricAvailable || biometricLockEnabled
+                )
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 2.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            )
+
             Text(
                 text = "ABOUT",
                 style = MaterialTheme.typography.labelMedium,

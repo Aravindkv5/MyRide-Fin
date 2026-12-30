@@ -23,6 +23,7 @@ import androidx.work.WorkerParameters
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.myride.vehicletracker.MainActivity
+import com.myride.vehicletracker.R
 import com.myride.vehicletracker.data.local.MyRideDatabase
 import com.myride.vehicletracker.data.repository.SyncRepository
 import com.myride.vehicletracker.domain.ReminderUrgency
@@ -73,7 +74,7 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification_reminder)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))

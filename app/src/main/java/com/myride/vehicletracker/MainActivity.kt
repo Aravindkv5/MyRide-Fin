@@ -2,28 +2,37 @@ package com.myride.vehicletracker
 
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,9 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.FirebaseApp
+import com.myride.vehicletracker.data.local.CurrencyOption
+import com.myride.vehicletracker.data.local.DistanceUnit
 import com.myride.vehicletracker.data.local.MyRideDatabase
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.ReminderEntity
@@ -73,7 +88,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -90,6 +105,8 @@ class MainActivity : ComponentActivity() {
             invoiceDir = File(filesDir, "invoices")
         )
         val themePreferences = ThemePreferences(this)
+        val biometricAvailable = canAuthenticateDevice(this)
+
         setContent {
             val viewModel: MyRideViewModel = viewModel(
                 factory = MyRideViewModel.Factory(
@@ -98,30 +115,126 @@ class MainActivity : ComponentActivity() {
                     onScheduleSync = { MyRideWorkScheduler.enqueueOneTimeSync(applicationContext) }
                 )
             )
-            MyRideApp(
-                viewModel = viewModel,
-                onApplySystemBars = { isDark ->
-                    enableEdgeToEdge(
-                        statusBarStyle = if (isDark) {
-                            SystemBarStyle.dark(Color.BLACK)
-                        } else {
-                            SystemBarStyle.light(Color.WHITE, Color.BLACK)
-                        },
-                        navigationBarStyle = if (isDark) {
-                            SystemBarStyle.dark(Color.BLACK)
-                        } else {
-                            SystemBarStyle.light(Color.WHITE, Color.BLACK)
-                        }
+            var isUnlocked by rememberSaveable {
+                mutableStateOf(!(themePreferences.biometricLockEnabled.value && biometricAvailable))
+            }
+            val currentTheme by themePreferences.themeMode.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) {
+                if (!isUnlocked) {
+                    promptBiometricUnlock(
+                        activity = this@MainActivity,
+                        onSuccess = { isUnlocked = true }
                     )
                 }
-            )
+            }
+
+            if (!isUnlocked) {
+                MyRideTheme(themeMode = currentTheme) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fingerprint,
+                                contentDescription = "Locked",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Text(
+                                text = "MyRide Locked",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Verify your identity to view vehicle expenses and invoices.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    promptBiometricUnlock(
+                                        activity = this@MainActivity,
+                                        onSuccess = { isUnlocked = true }
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("Unlock")
+                            }
+                        }
+                    }
+                }
+            } else {
+                MyRideApp(
+                    viewModel = viewModel,
+                    biometricAvailable = biometricAvailable,
+                    onApplySystemBars = { isDark ->
+                        enableEdgeToEdge(
+                            statusBarStyle = if (isDark) {
+                                SystemBarStyle.dark(Color.BLACK)
+                            } else {
+                                SystemBarStyle.light(Color.WHITE, Color.BLACK)
+                            },
+                            navigationBarStyle = if (isDark) {
+                                SystemBarStyle.dark(Color.BLACK)
+                            } else {
+                                SystemBarStyle.light(Color.WHITE, Color.BLACK)
+                            }
+                        )
+                    }
+                )
+            }
         }
     }
+}
+
+private fun canAuthenticateDevice(activity: FragmentActivity): Boolean {
+    val manager = BiometricManager.from(activity)
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    return manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+}
+
+private fun promptBiometricUnlock(
+    activity: FragmentActivity,
+    onSuccess: () -> Unit
+) {
+    val executor = ContextCompat.getMainExecutor(activity)
+    val prompt = BiometricPrompt(
+        activity,
+        executor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                super.onAuthenticationSucceeded(result)
+                onSuccess()
+            }
+        }
+    )
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Unlock MyRide")
+        .setSubtitle("Authenticate to access your vehicle garage")
+        .setAllowedAuthenticators(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+        .build()
+    prompt.authenticate(info)
 }
 
 @Composable
 fun MyRideApp(
     viewModel: MyRideViewModel,
+    biometricAvailable: Boolean = false,
     onApplySystemBars: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -237,12 +350,30 @@ fun MyRideApp(
         }
     }
 
+    LaunchedEffect(state.undoEvent?.nonce) {
+        val event = state.undoEvent ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = event.message,
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            viewModel.undoDelete(event)
+        } else {
+            viewModel.clearUndoEvent()
+        }
+    }
+
     MyRideScaffold(
         state = state,
         snackbarHostState = snackbarHostState,
+        biometricAvailable = biometricAvailable,
         onSelectTab = viewModel::selectTab,
         onSelectVehicle = viewModel::selectVehicle,
         onSelectThemeMode = viewModel::setThemeMode,
+        onSelectCurrency = viewModel::setCurrency,
+        onSelectDistanceUnit = viewModel::setDistanceUnit,
+        onToggleBiometricLock = viewModel::setBiometricLockEnabled,
         onSyncNow = viewModel::syncNow,
         onSearchChange = viewModel::updateSearchQuery,
         onCategoryChange = viewModel::selectCategoryFilter,
@@ -301,9 +432,13 @@ fun MyRideApp(
 fun MyRideScaffold(
     state: MyRideUiState,
     snackbarHostState: SnackbarHostState,
+    biometricAvailable: Boolean,
     onSelectTab: (AppTab) -> Unit,
     onSelectVehicle: (String) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectCurrency: (CurrencyOption) -> Unit,
+    onSelectDistanceUnit: (DistanceUnit) -> Unit,
+    onToggleBiometricLock: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (String) -> Unit,
@@ -569,7 +704,14 @@ fun MyRideScaffold(
         if (showSettingsSheet) {
             SettingsSheet(
                 themeMode = state.themeMode,
+                currency = state.currency,
+                distanceUnit = state.distanceUnit,
+                biometricLockEnabled = state.biometricLockEnabled,
+                biometricAvailable = biometricAvailable,
                 onSelectThemeMode = onSelectThemeMode,
+                onSelectCurrency = onSelectCurrency,
+                onSelectDistanceUnit = onSelectDistanceUnit,
+                onToggleBiometricLock = onToggleBiometricLock,
                 onDismiss = { showSettingsSheet = false }
             )
         }

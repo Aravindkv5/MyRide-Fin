@@ -30,7 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -889,9 +891,22 @@ private fun TimelineRecordRow(
                             contentColor = MyRideColors.FuelAmber
                         )
                     }
-                    if (record.invoicePath.isNotBlank()) {
+                    if (record.invoicePath.isNotBlank() || record.invoiceName.isNotBlank()) {
+                        val hasLocalInvoice = InvoiceStorage.exists(record.invoicePath)
+                        val statusIcon = when {
+                            !hasLocalInvoice -> Icons.Rounded.CloudQueue
+                            record.syncPending -> Icons.Rounded.CloudOff
+                            else -> Icons.Rounded.CloudDone
+                        }
+                        val statusTint = when {
+                            !hasLocalInvoice -> MyRideColors.FuelAmber
+                            record.syncPending -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MyRideColors.Emerald
+                        }
                         Surface(
-                            onClick = { InvoiceStorage.openInvoice(context, record.invoicePath) },
+                            onClick = {
+                                if (hasLocalInvoice) InvoiceStorage.openInvoice(context, record.invoicePath)
+                            },
                             shape = RoundedCornerShape(9.dp),
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                         ) {
@@ -911,6 +926,16 @@ private fun TimelineRecordRow(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold
+                                )
+                                Icon(
+                                    imageVector = statusIcon,
+                                    contentDescription = when {
+                                        !hasLocalInvoice -> "Invoice pending download"
+                                        record.syncPending -> "Invoice sync pending"
+                                        else -> "Invoice synced"
+                                    },
+                                    tint = statusTint,
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }

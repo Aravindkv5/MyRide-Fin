@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude local Room DB and invoice files; Firebase cloud sync handles backup/restore. -->
+    <exclude domain="database" path="myride.db" />
+    <exclude domain="database" path="myride.db-wal" />
+    <exclude domain="database" path="myride.db-shm" />
+    <exclude domain="file" path="invoices/" />
+</full-backup-content>

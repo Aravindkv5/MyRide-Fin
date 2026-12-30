@@ -1,7 +1,9 @@
 package com.myride.vehicletracker.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -122,6 +124,131 @@ fun GarageScreen(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Add Vehicle")
+                }
+            }
+        }
+
+        if (vehicles.size >= 2) {
+            item(key = "all_vehicles_summary") {
+                val combinedSpend = allRecords.sumOf { it.amount }
+                val combinedDistanceKm = vehicles.sumOf { v ->
+                    val maxOdo = allRecords.filter { it.vehicleId == v.id }.maxOfOrNull { it.odometerKm } ?: 0.0
+                    val dist = if (v.initialOdometerKm > 0.0 && maxOdo > v.initialOdometerKm) {
+                        maxOdo - v.initialOdometerKm
+                    } else {
+                        val odos = allRecords.filter { it.vehicleId == v.id && it.odometerKm > 0.0 }.map { it.odometerKm }
+                        if (odos.size >= 2) (odos.max() - odos.min()) else 0.0
+                    }
+                    dist
+                }
+                val perVehicleSpends = vehicles.map { v ->
+                    v to allRecords.filter { it.vehicleId == v.id }.sumOf { it.amount }
+                }.sortedByDescending { it.second }
+                val barPalette = listOf(
+                    MaterialTheme.colorScheme.primary,
+                    MyRideColors.EvCyan,
+                    MyRideColors.FuelAmber,
+                    MyRideColors.Emerald
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "All Vehicles Summary",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${vehicles.size} vehicles · ${allRecords.size} total entries",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = Formatters.inr(combinedSpend, 0),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (combinedDistanceKm > 0.0) {
+                                    Text(
+                                        text = "${Formatters.km(combinedDistanceKm)} tracked",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (combinedSpend > 0.0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                perVehicleSpends.forEachIndexed { idx, (_, spend) ->
+                                    if (spend > 0.0) {
+                                        val weight = (spend / combinedSpend).toFloat().coerceAtLeast(0.03f)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(weight)
+                                                .fillMaxSize()
+                                                .background(barPalette[idx % barPalette.size])
+                                        )
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                perVehicleSpends.forEachIndexed { idx, (v, spend) ->
+                                    val share = (spend / combinedSpend) * 100.0
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(barPalette[idx % barPalette.size])
+                                            )
+                                            Text(
+                                                text = v.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Text(
+                                            text = "${Formatters.inr(spend, 0)} (${Formatters.decimal(share, 0)}%)",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

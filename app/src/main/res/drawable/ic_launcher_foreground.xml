@@ -1,0 +1,44 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized speedometer gauge arc + road/needle motif representing MyRide -->
+    <path
+        android:pathData="M31,66 A25,25 0 1,1 77,66"
+        android:strokeWidth="6"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M39,63 A17,17 0 0,1 54,43"
+        android:strokeWidth="3.5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Gauge ticks -->
+    <path
+        android:pathData="M54,31 L54,36 M35,44 L39,47 M73,44 L69,47"
+        android:strokeWidth="2.8"
+        android:strokeColor="#94A3B8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Needle pointing up-right (performance/efficiency) -->
+    <path
+        android:pathData="M54,60 L66,44"
+        android:strokeWidth="4.5"
+        android:strokeColor="#F59E0B"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Center hub -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,60m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <!-- Road base line -->
+    <path
+        android:pathData="M36,74 L72,74"
+        android:strokeWidth="4"
+        android:strokeColor="#E2E8F0"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

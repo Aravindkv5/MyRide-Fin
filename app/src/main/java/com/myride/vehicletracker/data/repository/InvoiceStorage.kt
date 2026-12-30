@@ -17,6 +17,9 @@ data class SavedInvoice(
 object InvoiceStorage {
     private const val DIR_NAME = "invoices"
 
+    fun exists(invoicePath: String): Boolean =
+        invoicePath.isNotBlank() && File(invoicePath).exists()
+
     fun saveInvoice(context: Context, recordId: String, sourceUri: Uri): SavedInvoice? {
         return try {
             val dir = File(context.filesDir, DIR_NAME).apply { mkdirs() }

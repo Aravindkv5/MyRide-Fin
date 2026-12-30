@@ -108,6 +108,14 @@ class SyncRepository(
         }
     }
 
+    suspend fun restoreRecord(recordId: String): SyncResult {
+        val now = System.currentTimeMillis()
+        recordDao.restore(recordId, now)
+        val entity = recordDao.allRaw().firstOrNull { it.id == recordId }
+            ?: return SyncResult(false, "Could not find record to restore.")
+        return pushSingleRecord(entity)
+    }
+
     suspend fun saveReminder(reminder: ReminderEntity): SyncResult {
         val updated = reminder.copy(updatedAt = System.currentTimeMillis(), syncPending = true)
         reminderDao.upsert(updated)
@@ -130,6 +138,14 @@ class SyncRepository(
         } catch (_: Exception) {
             SyncResult(true, "Reminder deleted locally; cloud sync pending.")
         }
+    }
+
+    suspend fun restoreReminder(reminderId: String): SyncResult {
+        val now = System.currentTimeMillis()
+        reminderDao.restore(reminderId, now)
+        val entity = reminderDao.allRaw().firstOrNull { it.id == reminderId }
+            ?: return SyncResult(false, "Could not find reminder to restore.")
+        return pushSingleReminder(entity)
     }
 
     suspend fun importData(

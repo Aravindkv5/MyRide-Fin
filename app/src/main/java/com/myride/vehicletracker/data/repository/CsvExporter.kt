@@ -20,7 +20,7 @@ object CsvExporter {
     ): String {
         val vehicleNames = vehicles.associateBy({ it.id }, { it.name })
         val sb = StringBuilder()
-        sb.appendLine("Date,Vehicle,Category,Title,OdometerKm,Quantity,UnitPrice,TotalAmountINR,FullTank,Place,PaymentMethod,Notes")
+        sb.appendLine("Date,Vehicle,Category,Title,OdometerKm,Quantity,UnitPrice,TotalAmountINR,FullTank,MissedPrevious,Place,PaymentMethod,InvoiceName,Notes")
         records.sortedWith(compareByDescending<VehicleRecord> { it.date }.thenByDescending { it.odometerKm }).forEach { r ->
             val vName = vehicleNames[r.vehicleId] ?: r.vehicleId
             sb.appendLine(
@@ -34,8 +34,10 @@ object CsvExporter {
                     r.unitPrice.toString(),
                     r.amount.toString(),
                     r.isFullTank.toString(),
+                    r.missedPrevious.toString(),
                     r.place,
                     r.paymentMethod,
+                    r.invoiceName,
                     r.notes
                 ).joinToString(",") { escapeCsv(it) }
             )
@@ -47,7 +49,7 @@ object CsvExporter {
         val vName = defaultVehicleName?.takeIf { it.isNotBlank() } ?: "My Car"
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.appendLine("Date,Vehicle,Category,Title,OdometerKm,Quantity,UnitPrice,TotalAmountINR,FullTank,Place,PaymentMethod,Notes")
+        sb.appendLine("Date,Vehicle,Category,Title,OdometerKm,Quantity,UnitPrice,TotalAmountINR,FullTank,MissedPrevious,Place,PaymentMethod,InvoiceName,Notes")
         sb.appendLine(
             listOf(
                 LocalDate.now().toString(),
@@ -59,8 +61,10 @@ object CsvExporter {
                 "104.50",
                 "1306.25",
                 "true",
+                "false",
                 "Shell",
                 "UPI",
+                "",
                 DataImporter.SAMPLE_NOTE_MARKER
             ).joinToString(",") { escapeCsv(it) }
         )
@@ -107,7 +111,7 @@ object CsvExporter {
         )
         sb.appendLine()
         sb.appendLine(
-            "Date,Category,Title,OdometerKm,Quantity (${fuelType.shortUnit}),UnitPriceINR,TotalAmountINR,Efficiency (${fuelType.efficiencyUnit}),FullTankOrCharge,Place,PaymentMethod,Notes"
+            "Date,Category,Title,OdometerKm,Quantity (${fuelType.shortUnit}),UnitPriceINR,TotalAmountINR,Efficiency (${fuelType.efficiencyUnit}),FullTankOrCharge,MissedPrevious,Place,PaymentMethod,InvoiceName,Notes"
         )
         scopedRecords.forEach { r ->
             val eff = stats.efficiencyByRecordId[r.id]?.let { formatTwoDecimals(it.efficiencyKmPerUnit) } ?: ""
@@ -122,8 +126,10 @@ object CsvExporter {
                     formatTwoDecimals(r.amount),
                     eff,
                     r.isFullTank.toString(),
+                    r.missedPrevious.toString(),
                     r.place,
                     r.paymentMethod,
+                    r.invoiceName,
                     r.notes
                 ).joinToString(",") { escapeCsv(it) }
             )

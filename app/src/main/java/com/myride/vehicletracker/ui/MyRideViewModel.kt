@@ -3,6 +3,8 @@ package com.myride.vehicletracker.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.myride.vehicletracker.data.local.CurrencyOption
+import com.myride.vehicletracker.data.local.DistanceUnit
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.ReminderEntity
 import com.myride.vehicletracker.data.local.ThemeMode
@@ -16,6 +18,7 @@ import com.myride.vehicletracker.domain.ReminderUrgency
 import com.myride.vehicletracker.domain.TimeRangeFilter
 import com.myride.vehicletracker.domain.VehicleAnalytics
 import com.myride.vehicletracker.domain.VehicleDashboardStats
+import com.myride.vehicletracker.ui.theme.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +35,13 @@ enum class AppTab(val label: String) {
     REMINDERS("Reminders"),
     GARAGE("Garage")
 }
+
+data class UndoEvent(
+    val id: String,
+    val message: String,
+    val isReminder: Boolean,
+    val nonce: Long = System.nanoTime()
+)
 
 data class MyRideUiState(
     val isLoading: Boolean = true,
@@ -53,6 +63,10 @@ data class MyRideUiState(
     val statusMessage: String = "Stored offline · Sign in on Garage tab for cloud sync",
     val pendingSyncCount: Int = 0,
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val currency: CurrencyOption = CurrencyOption.INR,
+    val distanceUnit: DistanceUnit = DistanceUnit.KM,
+    val biometricLockEnabled: Boolean = false,
+    val undoEvent: UndoEvent? = null,
     val recentPlaces: List<String> = emptyList(),
     val lastUnitPrice: Double? = null
 )
@@ -64,12 +78,13 @@ class MyRideViewModel(
 ) : ViewModel() {
 
     private val selectedTab = MutableStateFlow(AppTab.TIMELINE)
-    private val selectedVehicleId = MutableStateFlow<String?>(null)
+    private val selectedVehicleId = MutableStateFlow(themePreferences?.lastSelectedVehicleId?.value)
     private val searchQuery = MutableStateFlow("")
     private val categoryFilter = MutableStateFlow("All")
     private val timeRange = MutableStateFlow(TimeRangeFilter.ALL_TIME)
     private val isSyncing = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow("Stored offline · Sign in on Garage tab for cloud sync")
+    private val undoEvent = MutableStateFlow<UndoEvent?>(null)
 
     private val filterParamsFlow = combine(
         selectedTab,
@@ -82,14 +97,28 @@ class MyRideViewModel(
     }
 
     private val themeModeFlow = themePreferences?.themeMode ?: MutableStateFlow(ThemeMode.DARK)
+    private val currencyFlow = themePreferences?.currency ?: MutableStateFlow(CurrencyOption.INR)
+    private val distanceUnitFlow = themePreferences?.distanceUnit ?: MutableStateFlow(DistanceUnit.KM)
+    private val biometricLockFlow = themePreferences?.biometricLockEnabled ?: MutableStateFlow(false)
+
+    private val prefsParamsFlow = combine(
+        themeModeFlow,
+        currencyFlow,
+        distanceUnitFlow,
+        biometricLockFlow,
+        undoEvent
+    ) { themeMode, currency, distanceUnit, biometricLock, undo ->
+        Formatters.configure(currency, distanceUnit)
+        PrefsParams(themeMode, currency, distanceUnit, biometricLock, undo)
+    }
 
     private val syncParamsFlow = combine(
         repository.currentUserEmail,
         isSyncing,
         statusMessage,
-        themeModeFlow
-    ) { email, syncing, status, themeMode ->
-        SyncParams(email, syncing, status, themeMode)
+        prefsParamsFlow
+    ) { email, syncing, status, prefs ->
+        SyncParams(email, syncing, status, prefs)
     }
 
     val uiState: StateFlow<MyRideUiState> = combine(
@@ -192,7 +221,11 @@ class MyRideViewModel(
             isSyncing = sync.syncing,
             statusMessage = sync.status,
             pendingSyncCount = pendingCount,
-            themeMode = sync.themeMode,
+            themeMode = sync.prefs.themeMode,
+            currency = sync.prefs.currency,
+            distanceUnit = sync.prefs.distanceUnit,
+            biometricLockEnabled = sync.prefs.biometricLockEnabled,
+            undoEvent = sync.prefs.undoEvent,
             recentPlaces = recentPlaces,
             lastUnitPrice = lastUnitPrice
         )
@@ -208,6 +241,7 @@ class MyRideViewModel(
 
     fun selectVehicle(vehicleId: String) {
         selectedVehicleId.value = vehicleId
+        themePreferences?.setLastSelectedVehicleId(vehicleId)
         categoryFilter.value = "All"
     }
 
@@ -234,7 +268,8 @@ class MyRideViewModel(
     fun deleteRecord(recordId: String) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.deleteRecord(recordId) }
-            statusMessage.value = result.message
+            undoEvent.value = UndoEvent(id = recordId, message = "Record deleted", isReminder = false)
+            if (result.success.not()) statusMessage.value = result.message
             onScheduleSync?.invoke()
         }
     }
@@ -243,6 +278,7 @@ class MyRideViewModel(
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.saveVehicle(vehicle) }
             selectedVehicleId.value = vehicle.id
+            themePreferences?.setLastSelectedVehicleId(vehicle.id)
             statusMessage.value = result.message
             onScheduleSync?.invoke()
         }
@@ -253,6 +289,7 @@ class MyRideViewModel(
             val result = withContext(Dispatchers.IO) { repository.deleteVehicle(vehicleId) }
             if (selectedVehicleId.value == vehicleId) {
                 selectedVehicleId.value = null
+                themePreferences?.setLastSelectedVehicleId(null)
             }
             statusMessage.value = result.message
             onScheduleSync?.invoke()
@@ -270,9 +307,26 @@ class MyRideViewModel(
     fun deleteReminder(reminderId: String) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.deleteReminder(reminderId) }
-            statusMessage.value = result.message
+            undoEvent.value = UndoEvent(id = reminderId, message = "Reminder deleted", isReminder = true)
+            if (result.success.not()) statusMessage.value = result.message
             onScheduleSync?.invoke()
         }
+    }
+
+    fun undoDelete(event: UndoEvent) {
+        undoEvent.value = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (event.isReminder) repository.restoreReminder(event.id)
+                else repository.restoreRecord(event.id)
+            }
+            statusMessage.value = if (result.success) "Restored." else result.message
+            onScheduleSync?.invoke()
+        }
+    }
+
+    fun clearUndoEvent() {
+        undoEvent.value = null
     }
 
     fun completeReminder(
@@ -370,6 +424,20 @@ class MyRideViewModel(
         themePreferences?.setThemeMode(mode)
     }
 
+    fun setCurrency(option: CurrencyOption) {
+        Formatters.configure(option, distanceUnitFlow.value)
+        themePreferences?.setCurrency(option)
+    }
+
+    fun setDistanceUnit(unit: DistanceUnit) {
+        Formatters.configure(currencyFlow.value, unit)
+        themePreferences?.setDistanceUnit(unit)
+    }
+
+    fun setBiometricLockEnabled(enabled: Boolean) {
+        themePreferences?.setBiometricLockEnabled(enabled)
+    }
+
     fun importParsedData(result: ImportParseResult) {
         if (result.errorMessage != null) {
             statusMessage.value = result.errorMessage
@@ -380,7 +448,9 @@ class MyRideViewModel(
                 repository.importData(result.newVehicles, result.records)
             }
             if (result.newVehicles.isNotEmpty() && selectedVehicleId.value == null) {
-                selectedVehicleId.value = result.newVehicles.first().id
+                val id = result.newVehicles.first().id
+                selectedVehicleId.value = id
+                themePreferences?.setLastSelectedVehicleId(id)
             }
             val skippedSuffix = if (result.skippedRows > 0) " (${result.skippedRows} skipped)" else ""
             statusMessage.value = "${res.message}$skippedSuffix"
@@ -396,11 +466,19 @@ class MyRideViewModel(
         val range: TimeRangeFilter
     )
 
+    private data class PrefsParams(
+        val themeMode: ThemeMode,
+        val currency: CurrencyOption,
+        val distanceUnit: DistanceUnit,
+        val biometricLockEnabled: Boolean,
+        val undoEvent: UndoEvent?
+    )
+
     private data class SyncParams(
         val email: String?,
         val syncing: Boolean,
         val status: String,
-        val themeMode: ThemeMode
+        val prefs: PrefsParams
     )
 
     class Factory(

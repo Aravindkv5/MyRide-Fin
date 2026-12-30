@@ -177,8 +177,10 @@ object DataImporter {
         val qtyIdx = findColumn(headerIndexMap, "quantity", "qty", "litres", "liters", "kwh", "energy")
         val unitPriceIdx = findColumn(headerIndexMap, "unitprice", "unitpriceinr", "priceperunit", "price", "rate")
         val fullTankIdx = findColumn(headerIndexMap, "fulltank", "isfulltank", "fulltankorcharge", "fullcharge")
+        val missedPrevIdx = findColumn(headerIndexMap, "missedprevious", "missedprev", "skippedprevious")
         val placeIdx = findColumn(headerIndexMap, "place", "station", "workshop", "location", "vendor")
         val paymentIdx = findColumn(headerIndexMap, "paymentmethod", "payment", "mode")
+        val invoiceNameIdx = findColumn(headerIndexMap, "invoicename", "invoice", "receipt")
         val notesIdx = findColumn(headerIndexMap, "notes", "note", "remarks", "comment")
 
         val vehicleLookup = existingVehicles.associateBy { it.name.trim().lowercase(Locale.ENGLISH) }.toMutableMap()
@@ -254,6 +256,9 @@ object DataImporter {
             val payment = paymentIdx?.let { row.getOrNull(it)?.trim() }.orEmpty().ifBlank { "UPI" }
             val fullTankRaw = fullTankIdx?.let { row.getOrNull(it)?.trim() }.orEmpty()
             val isFullTank = parseBoolean(fullTankRaw, default = true)
+            val missedPrevRaw = missedPrevIdx?.let { row.getOrNull(it)?.trim() }.orEmpty()
+            val missedPrevious = parseBoolean(missedPrevRaw, default = false)
+            val invoiceName = invoiceNameIdx?.let { row.getOrNull(it)?.trim() }.orEmpty()
 
             importedRecords.add(
                 VehicleRecord(
@@ -268,6 +273,8 @@ object DataImporter {
                     place = place,
                     paymentMethod = payment,
                     isFullTank = isFullTank,
+                    missedPrevious = missedPrevious,
+                    invoiceName = invoiceName,
                     notes = notes.trim()
                 )
             )
