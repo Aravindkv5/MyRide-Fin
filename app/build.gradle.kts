@@ -5,6 +5,37 @@ plugins {
     id("org.jetbrains.kotlin.kapt")
     id("com.google.gms.google-services")
 }
+
+val gitCommitCount: Int = runCatching {
+    val exec = providers.exec {
+        commandLine("git", "rev-list", "--count", "HEAD")
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue == 0) {
+        exec.standardOutput.asText.get().trim().toIntOrNull()
+    } else {
+        null
+    }
+}.getOrNull() ?: 1
+
+val gitShortHash: String = runCatching {
+    val exec = providers.exec {
+        commandLine("git", "rev-parse", "--short", "HEAD")
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue == 0) {
+        exec.standardOutput.asText.get().trim().ifBlank { "dev" }
+    } else {
+        "dev"
+    }
+}.getOrNull() ?: "dev"
+
+val appVersionMajor = 1
+val appVersionMinor = 0
+val appVersionPatch = (gitCommitCount - 1).coerceAtLeast(0)
+val appVersionCode = gitCommitCount.coerceAtLeast(1)
+val appVersionName = "$appVersionMajor.$appVersionMinor.$appVersionPatch"
+
 android {
     namespace = "com.myride.vehicletracker"
     compileSdk = 35
@@ -12,10 +43,14 @@ android {
         applicationId = "com.myride.vehicletracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+        buildConfigField("String", "GIT_HASH", "\"$gitShortHash\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
