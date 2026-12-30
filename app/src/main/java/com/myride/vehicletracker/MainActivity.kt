@@ -1,12 +1,15 @@
 package com.myride.vehicletracker
 
+import android.Manifest
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -89,6 +92,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
+    private val permissionCheckTick = MutableStateFlow(0)
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_NOTIFICATIONS) {
+            permissionCheckTick.value += 1
+        }
+    }
+
+    private fun requestNotificationPermissionSafely() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_CODE_NOTIFICATIONS)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -175,9 +197,12 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             } else {
+                val permTick by permissionCheckTick.collectAsStateWithLifecycle()
                 MyRideApp(
                     viewModel = viewModel,
                     biometricAvailable = biometricAvailable,
+                    permissionCheckTick = permTick,
+                    onRequestNotificationPermission = ::requestNotificationPermissionSafely,
                     onApplySystemBars = { isDark ->
                         enableEdgeToEdge(
                             statusBarStyle = if (isDark) {
@@ -231,10 +256,14 @@ private fun promptBiometricUnlock(
     prompt.authenticate(info)
 }
 
+private const val REQUEST_CODE_NOTIFICATIONS = 1001
+
 @Composable
 fun MyRideApp(
     viewModel: MyRideViewModel,
     biometricAvailable: Boolean = false,
+    permissionCheckTick: Int = 0,
+    onRequestNotificationPermission: () -> Unit = {},
     onApplySystemBars: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -368,6 +397,8 @@ fun MyRideApp(
         state = state,
         snackbarHostState = snackbarHostState,
         biometricAvailable = biometricAvailable,
+        permissionCheckTick = permissionCheckTick,
+        onRequestNotificationPermission = onRequestNotificationPermission,
         onSelectTab = viewModel::selectTab,
         onSelectVehicle = viewModel::selectVehicle,
         onSelectThemeMode = viewModel::setThemeMode,
@@ -433,6 +464,8 @@ fun MyRideScaffold(
     state: MyRideUiState,
     snackbarHostState: SnackbarHostState,
     biometricAvailable: Boolean,
+    permissionCheckTick: Int,
+    onRequestNotificationPermission: () -> Unit,
     onSelectTab: (AppTab) -> Unit,
     onSelectVehicle: (String) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
@@ -607,7 +640,9 @@ fun MyRideScaffold(
                                 showReminderEditor = true
                             },
                             onDeleteReminder = onDeleteReminder,
-                            onCompleteReminder = onCompleteReminder
+                            onCompleteReminder = onCompleteReminder,
+                            permissionCheckTick = permissionCheckTick,
+                            onRequestNotificationPermission = onRequestNotificationPermission
                         )
 
                         AppTab.GARAGE -> GarageScreen(
