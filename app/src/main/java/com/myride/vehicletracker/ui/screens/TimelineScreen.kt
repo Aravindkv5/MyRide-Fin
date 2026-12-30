@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -256,6 +257,7 @@ fun TimelineScreen(
                         record = record,
                         fuelType = fuelType,
                         efficiency = stats.efficiencyByRecordId[record.id],
+                        isEfficiencyOutlier = record.id in stats.outlierRecordIds,
                         odometerDelta = stats.odometerDeltaByRecordId[record.id],
                         showConnector = index < monthRecords.lastIndex,
                         onClick = { onRecordClick(record) }
@@ -717,6 +719,7 @@ private fun TimelineRecordRow(
     record: VehicleRecord,
     fuelType: FuelType,
     efficiency: EfficiencyPoint?,
+    isEfficiencyOutlier: Boolean,
     odometerDelta: Double?,
     showConnector: Boolean,
     onClick: () -> Unit
@@ -851,9 +854,10 @@ private fun TimelineRecordRow(
                         )
                     }
                     if (efficiency != null) {
+                        val pillColor = if (isEfficiencyOutlier) MyRideColors.FuelAmber else MyRideColors.Emerald
                         Surface(
                             shape = RoundedCornerShape(9.dp),
-                            color = MyRideColors.Emerald.copy(alpha = 0.14f)
+                            color = pillColor.copy(alpha = 0.14f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -861,15 +865,19 @@ private fun TimelineRecordRow(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
-                                    contentDescription = null,
-                                    tint = MyRideColors.Emerald,
+                                    imageVector = if (isEfficiencyOutlier) Icons.Rounded.WarningAmber else Icons.AutoMirrored.Rounded.TrendingUp,
+                                    contentDescription = if (isEfficiencyOutlier) "Check odometer" else null,
+                                    tint = pillColor,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "${Formatters.decimal(efficiency.efficiencyKmPerUnit, 1)} ${fuelType.efficiencyUnit}",
+                                    text = if (isEfficiencyOutlier) {
+                                        "Check? ${Formatters.decimal(efficiency.efficiencyKmPerUnit, 1)} ${fuelType.efficiencyUnit}"
+                                    } else {
+                                        "${Formatters.decimal(efficiency.efficiencyKmPerUnit, 1)} ${fuelType.efficiencyUnit}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MyRideColors.Emerald,
+                                    color = pillColor,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -977,7 +985,7 @@ private fun EmptyTimelineCard(hasVehicle: Boolean, isFiltered: Boolean) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = when {
-                    !hasVehicle -> "Add your bike, scooter, or car to get started."
+                    !hasVehicle -> "Add your bike or car to get started."
                     isFiltered -> "Try clearing your search or category filter."
                     else -> "Tap the + button below to log fuel, EV charging, service, or expenses."
                 },

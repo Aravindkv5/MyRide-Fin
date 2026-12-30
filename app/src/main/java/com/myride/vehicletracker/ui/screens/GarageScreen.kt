@@ -29,7 +29,9 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.myride.vehicletracker.BuildConfig
 import com.myride.vehicletracker.data.local.ThemeMode
@@ -86,11 +89,13 @@ fun GarageScreen(
     onExportCsv: () -> Unit,
     onDownloadTemplateCsv: () -> Unit,
     onImportDataFile: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onForgotPassword: (String) -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var pendingDeleteVehicle by remember { mutableStateOf<VehicleEntity?>(null) }
     val fieldShape = RoundedCornerShape(14.dp)
 
     LazyColumn(
@@ -222,22 +227,33 @@ fun GarageScreen(
                                 }
                             }
                             Text(
-                                text = "${vehicle.makeModel} · ${vehicle.year} · ${vehicle.resolvedVehicleType().displayName} · ${fuelType.displayName}",
+                                text = "${vehicle.makeModel}\u00A0·\u00A0${vehicle.year}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${vRecords.size} entries · ${Formatters.inr(vTotal, 0)}" +
+                                text = "${vehicle.resolvedVehicleType().displayName}\u00A0·\u00A0${fuelType.displayName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${vRecords.size} ${if (vRecords.size == 1) "entry" else "entries"} · ${Formatters.inr(vTotal, 0)}" +
                                     if (vOdo > 0) " · ${Formatters.km(vOdo)}" else "",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         IconButton(onClick = { onEditVehicle(vehicle) }) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit vehicle")
                         }
-                        IconButton(onClick = { onDeleteVehicle(vehicle.id) }) {
+                        IconButton(onClick = { pendingDeleteVehicle = vehicle }) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete vehicle",
@@ -344,6 +360,17 @@ fun GarageScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { onForgotPassword(email) },
+                                enabled = email.isNotBlank() && !isSyncing
+                            ) {
+                                Text("Forgot password?")
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onSignIn(email, password) },
@@ -351,7 +378,7 @@ fun GarageScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Sign In")
+                                Text("Sign In", maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = { onCreateAccount(email, password) },
@@ -359,7 +386,7 @@ fun GarageScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Create Account")
+                                Text("Sign Up", maxLines = 1, softWrap = false)
                             }
                         }
                     } else {
@@ -486,5 +513,38 @@ fun GarageScreen(
                     .padding(top = 4.dp)
             )
         }
+    }
+
+    pendingDeleteVehicle?.let { target ->
+        val recordCount = allRecords.count { it.vehicleId == target.id }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteVehicle = null },
+            title = { Text("Delete ${target.name}?") },
+            text = {
+                Text(
+                    text = if (recordCount > 0) {
+                        "This will remove ${target.name} along with its $recordCount ${if (recordCount == 1) "entry" else "entries"} and any associated reminders."
+                    } else {
+                        "This will remove ${target.name} and any associated reminders from your garage."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteVehicle(target.id)
+                        pendingDeleteVehicle = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteVehicle = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

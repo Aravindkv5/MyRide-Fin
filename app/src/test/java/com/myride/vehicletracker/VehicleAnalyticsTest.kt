@@ -500,4 +500,43 @@ class VehicleAnalyticsTest {
         assertEquals(50.0, nov.spendDeltaPercent ?: 0.0, 0.01)
         assertEquals(2, nov.byCategory.size)
     }
+
+    @Test
+    fun detectEfficiencyOutliers_flagsSpikesLike173KmPerLiter() {
+        val records = listOf(
+            VehicleRecord(id = "e1", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-01-01", odometerKm = 10000.0, quantity = 5.0, amount = 500.0, isFullTank = true),
+            VehicleRecord(id = "e2", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-01-10", odometerKm = 10220.0, quantity = 5.0, amount = 500.0, isFullTank = true), // 44 km/L
+            VehicleRecord(id = "e3", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-01-20", odometerKm = 10450.0, quantity = 5.0, amount = 500.0, isFullTank = true), // 46 km/L
+            VehicleRecord(id = "e4", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-02-01", odometerKm = 10675.0, quantity = 5.0, amount = 500.0, isFullTank = true), // 45 km/L
+            VehicleRecord(id = "e5", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-02-15", odometerKm = 11542.5, quantity = 5.0, amount = 500.0, isFullTank = true) // 173.5 km/L spike!
+        )
+
+        val stats = VehicleAnalytics.computeStats(gixxer, records, TimeRangeFilter.ALL_TIME, LocalDate.of(2026, 3, 1))
+        assertTrue(stats.outlierRecordIds.contains("e5"))
+        assertTrue(!stats.outlierRecordIds.contains("e2"))
+        assertEquals(1, stats.outlierRecordIds.size)
+    }
+
+    @Test
+    fun monthlyBuckets_lastYearReturnsUpTo12Months() {
+        val today = LocalDate.of(2026, 12, 31)
+        val records = (1..12).map { month ->
+            VehicleRecord(
+                id = "m$month",
+                vehicleId = "gixxer",
+                kind = RecordCategories.FUEL,
+                date = LocalDate.of(2026, month, 10).toString(),
+                odometerKm = 10000.0 + month * 300.0,
+                quantity = 5.0,
+                amount = 500.0,
+                isFullTank = true
+            )
+        }
+
+        val stats1Y = VehicleAnalytics.computeStats(gixxer, records, TimeRangeFilter.LAST_YEAR, today)
+        assertEquals(12, stats1Y.monthlyBuckets.size)
+
+        val stats3M = VehicleAnalytics.computeStats(gixxer, records, TimeRangeFilter.LAST_90_DAYS, today)
+        assertTrue(stats3M.monthlyBuckets.size <= 6)
+    }
 }

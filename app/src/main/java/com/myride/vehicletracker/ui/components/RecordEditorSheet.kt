@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -61,6 +62,7 @@ import com.myride.vehicletracker.data.local.VehicleEntity
 import com.myride.vehicletracker.data.local.VehicleRecord
 import com.myride.vehicletracker.data.repository.InvoiceStorage
 import com.myride.vehicletracker.ui.theme.Formatters
+import com.myride.vehicletracker.ui.theme.MyRideColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,7 +81,9 @@ fun RecordEditorSheet(
     lastKnownOdometerKm: Double,
     onDismiss: () -> Unit,
     onSave: (VehicleRecord) -> Unit,
-    onDelete: ((String) -> Unit)? = null
+    onDelete: ((String) -> Unit)? = null,
+    recentPlaces: List<String> = emptyList(),
+    lastUnitPrice: Double? = null
 ) {
     val fuelType = vehicle.resolvedFuelType()
     val categories = remember(fuelType) { RecordCategories.allForVehicle(fuelType) }
@@ -101,9 +105,13 @@ fun RecordEditorSheet(
             initialRecord?.quantity?.takeIf { it > 0 }?.let { formatNum(it) } ?: ""
         )
     }
+    val isNewEnergyDefault = initialRecord == null && RecordCategories.isEnergyKind(initialCategory)
     var unitPrice by remember {
         mutableStateOf(
-            initialRecord?.unitPrice?.takeIf { it > 0 }?.let { formatNum(it) } ?: ""
+            initialRecord?.unitPrice?.takeIf { it > 0 }?.let { formatNum(it) }
+                ?: if (isNewEnergyDefault && lastUnitPrice != null && lastUnitPrice > 0.0) {
+                    formatNum(lastUnitPrice)
+                } else ""
         )
     }
     var totalAmount by remember {
@@ -148,7 +156,12 @@ fun RecordEditorSheet(
     val fieldShape = RoundedCornerShape(14.dp)
 
     var autoField by remember { mutableStateOf<FuelInputField?>(null) }
-    var manualOrder by remember { mutableStateOf<List<FuelInputField>>(emptyList()) }
+    var manualOrder by remember {
+        mutableStateOf(
+            if (isNewEnergyDefault && unitPrice.isNotBlank()) listOf(FuelInputField.UNIT_PRICE)
+            else emptyList()
+        )
+    }
 
     fun applyFuelEdit(edited: FuelInputField, newValue: String) {
         val updated = recalculateFuelFields(
@@ -243,11 +256,41 @@ fun RecordEditorSheet(
                         }
                     }
 
+                    val typedOdo = odometer.toDoubleOrNull()
+                    val typedQty = quantity.toDoubleOrNull() ?: 0.0
+                    val maxPlausibleEff = if (fuelType.isElectric) 25.0 else 110.0
+                    val odoWarning = when {
+                        initialRecord == null && typedOdo != null && typedOdo > 0.0 && lastKnownOdometerKm > 0.0 && typedOdo < lastKnownOdometerKm ->
+                            "Lower than latest odometer (${Formatters.km(lastKnownOdometerKm)}) — OK if back-dating."
+                        isEnergy && !missedPrevious && typedOdo != null && lastKnownOdometerKm > 0.0 && typedOdo > lastKnownOdometerKm && typedQty > 0.0 -> {
+                            val estEff = (typedOdo - lastKnownOdometerKm) / typedQty
+                            if (estEff > maxPlausibleEff) {
+                                "Est. ${Formatters.decimal(estEff, 1)} ${fuelType.efficiencyUnit} looks very high — verify odometer or toggle Missed previous."
+                            } else null
+                        }
+                        else -> null
+                    }
+
                     OutlinedTextField(
                         value = odometer,
                         onValueChange = { odometer = it },
                         label = { Text("Odometer (km)") },
-                        supportingText = if (lastKnownOdometerKm > 0) {
+                        supportingText = if (odoWarning != null) {
+                            {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MyRideColors.FuelAmber,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(odoWarning, color = MyRideColors.FuelAmber)
+                                }
+                            }
+                        } else if (lastKnownOdometerKm > 0) {
                             { Text("Last recorded: ${Formatters.km(lastKnownOdometerKm)}") }
                         } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -380,6 +423,24 @@ fun RecordEditorSheet(
                 shape = fieldShape,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (recentPlaces.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    recentPlaces.take(5).forEach { suggestion ->
+                        FilterChip(
+                            selected = place.equals(suggestion, ignoreCase = true),
+                            onClick = { place = suggestion },
+                            label = { Text(suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier

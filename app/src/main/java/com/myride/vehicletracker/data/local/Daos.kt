@@ -56,6 +56,9 @@ interface RecordDao {
     @Query("UPDATE vehicle_records SET isDeleted = 1, syncPending = 1, updatedAt = :updatedAt WHERE id = :id")
     suspend fun softDelete(id: String, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE vehicle_records SET isDeleted = 1, syncPending = 1, updatedAt = :updatedAt WHERE vehicleId = :vehicleId AND isDeleted = 0")
+    suspend fun softDeleteForVehicle(vehicleId: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM vehicle_records")
     suspend fun clear()
 }
@@ -79,4 +82,7 @@ interface ReminderDao {
 
     @Query("UPDATE reminders SET isDeleted = 1, syncPending = 1, updatedAt = :updatedAt WHERE id = :id")
     suspend fun softDelete(id: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE reminders SET isDeleted = 1, syncPending = 1, updatedAt = :updatedAt WHERE vehicleId = :vehicleId AND isDeleted = 0")
+    suspend fun softDeleteForVehicle(vehicleId: String, updatedAt: Long = System.currentTimeMillis())
 }

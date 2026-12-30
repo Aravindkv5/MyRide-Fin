@@ -1,5 +1,6 @@
 package com.myride.vehicletracker.domain
 
+import com.myride.vehicletracker.data.local.FuelType
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.ReminderEntity
 import com.myride.vehicletracker.data.local.VehicleEntity
@@ -77,7 +78,8 @@ data class VehicleDashboardStats(
     val monthlyBuckets: List<MonthlyExpenseBucket>,
     val categoryBreakdown: List<CategorySpend>,
     val scopedRecords: List<VehicleRecord>,
-    val monthlySummaries: Map<YearMonth, MonthlyTimelineSummary> = emptyMap()
+    val monthlySummaries: Map<YearMonth, MonthlyTimelineSummary> = emptyMap(),
+    val outlierRecordIds: Set<String> = emptySet()
 )
 
 enum class ReminderUrgency {
@@ -214,6 +216,30 @@ object VehicleAnalytics {
         return deltas
     }
 
+    /**
+     * Identifies likely efficiency outliers caused by missed fill-ups or odometer typos.
+     */
+    fun detectEfficiencyOutliers(
+        points: List<EfficiencyPoint>,
+        fuelType: FuelType = FuelType.PETROL
+    ): Set<String> {
+        if (points.isEmpty()) return emptySet()
+        val maxPlausible = if (fuelType.isElectric) 25.0 else 110.0
+        val sortedVals = points.map { it.efficiencyKmPerUnit }.sorted()
+        val median = if (points.size >= 4) {
+            val mid = sortedVals.size / 2
+            if (sortedVals.size % 2 == 0) (sortedVals[mid - 1] + sortedVals[mid]) / 2.0 else sortedVals[mid]
+        } else {
+            null
+        }
+        return points.filter { pt ->
+            val v = pt.efficiencyKmPerUnit
+            val overCeiling = v > maxPlausible
+            val farFromMedian = median != null && (v > median * 2.2 || v < median * 0.3)
+            overCeiling || farFromMedian
+        }.mapTo(mutableSetOf()) { it.recordId }
+    }
+
     fun computeStats(
         vehicle: VehicleEntity?,
         allVehicleRecords: List<VehicleRecord>,
@@ -261,9 +287,14 @@ object VehicleAnalytics {
             val ym = YearMonth.from(d)
             monthMap.getOrPut(ym) { mutableListOf() }.add(record)
         }
+        val monthBucketLimit = when (range) {
+            TimeRangeFilter.LAST_30_DAYS, TimeRangeFilter.LAST_90_DAYS -> 6
+            TimeRangeFilter.LAST_YEAR -> 12
+            TimeRangeFilter.ALL_TIME -> 24
+        }
         val monthlyBuckets = monthMap.entries
             .sortedBy { it.key }
-            .takeLast(6)
+            .takeLast(monthBucketLimit)
             .map { (ym, list) ->
                 val byCategory = list
                     .groupBy { it.kind.ifBlank { RecordCategories.OTHER } }
@@ -303,6 +334,10 @@ object VehicleAnalytics {
             .sumOf { it.amount }
 
         val allEfficiencyById = allEfficiency.associateBy { it.recordId }
+        val outlierIds = detectEfficiencyOutliers(
+            points = allEfficiency,
+            fuelType = vehicle?.resolvedFuelType() ?: FuelType.PETROL
+        )
         val monthlySummaries = computeMonthlySummaries(
             allVehicleRecords = allVehicleRecords,
             efficiencyPoints = allEfficiency,
@@ -330,7 +365,8 @@ object VehicleAnalytics {
             monthlyBuckets = monthlyBuckets,
             categoryBreakdown = categoryBreakdown,
             scopedRecords = sortedScopedRecords,
-            monthlySummaries = monthlySummaries
+            monthlySummaries = monthlySummaries,
+            outlierRecordIds = outlierIds
         )
     }
 

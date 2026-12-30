@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -223,7 +226,8 @@ fun ReportsScreen(
             EfficiencyTrendCard(
                 points = stats.efficiencyPoints,
                 avgEfficiency = stats.avgEfficiency,
-                fuelType = fuelType
+                fuelType = fuelType,
+                outlierRecordIds = stats.outlierRecordIds
             )
         }
 
@@ -357,9 +361,13 @@ private fun ReportKpiCard(
 private fun EfficiencyTrendCard(
     points: List<EfficiencyPoint>,
     avgEfficiency: Double?,
-    fuelType: FuelType
+    fuelType: FuelType,
+    outlierRecordIds: Set<String> = emptySet()
 ) {
-    val recent = remember(points) { points.takeLast(10) }
+    val recent = remember(points) { points.takeLast(12) }
+    val scopedOutlierCount = remember(points, outlierRecordIds) {
+        points.count { it.recordId in outlierRecordIds }
+    }
     var selectedIdx by remember(recent) { mutableStateOf<Int?>(null) }
 
     Card(
@@ -397,6 +405,34 @@ private fun EfficiencyTrendCard(
                             fontWeight = FontWeight.Bold,
                             color = MyRideColors.Emerald,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            if (scopedOutlierCount > 0) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MyRideColors.FuelAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MyRideColors.FuelAmber.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MyRideColors.FuelAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "$scopedOutlierCount possible efficiency outlier${if (scopedOutlierCount == 1) "" else "s"} — check odometer or mark Missed previous on Timeline.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MyRideColors.FuelAmber
                         )
                     }
                 }
@@ -644,87 +680,115 @@ private fun MonthlyExpensesCard(
             } else {
                 val maxTotal = buckets.maxOf { it.total }.coerceAtLeast(1.0)
                 val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                val isScrollable = buckets.size > 6
+                val slotDp = 56.dp
+                val scrollState = rememberScrollState()
 
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp)
-                        .pointerInput(buckets) {
-                            detectTapGestures { offset ->
-                                val slotWidth = size.width.toFloat() / buckets.size
-                                val idx = (offset.x / slotWidth).toInt().coerceIn(0, buckets.lastIndex)
-                                selectedMonthIdx = if (selectedMonthIdx == idx) null else idx
+                Column(
+                    modifier = if (isScrollable) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(scrollState)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                ) {
+                    val chartWidthModifier = if (isScrollable) {
+                        Modifier.width(slotDp * buckets.size)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+
+                    Canvas(
+                        modifier = chartWidthModifier
+                            .height(150.dp)
+                            .pointerInput(buckets) {
+                                detectTapGestures { offset ->
+                                    val slotWidth = size.width.toFloat() / buckets.size
+                                    val idx = (offset.x / slotWidth).toInt().coerceIn(0, buckets.lastIndex)
+                                    selectedMonthIdx = if (selectedMonthIdx == idx) null else idx
+                                }
+                            }
+                    ) {
+                        val slotWidth = size.width / buckets.size
+                        val barWidth = (slotWidth * 0.44f).coerceAtMost(32.dp.toPx())
+                        val maxH = size.height - 8.dp.toPx()
+
+                        buckets.forEachIndexed { idx, bucket ->
+                            val isMonthSelected = selectedMonthIdx == idx
+                            val monthAlpha = if (selectedMonthIdx == null || isMonthSelected) 1f else 0.35f
+                            val left = idx * slotWidth + (slotWidth - barWidth) / 2f
+
+                            if (isMonthSelected) {
+                                drawRoundRect(
+                                    color = highlightBg,
+                                    topLeft = Offset(left - 6.dp.toPx(), 0f),
+                                    size = Size(barWidth + 12.dp.toPx(), size.height),
+                                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                                )
+                            }
+
+                            var currentBottom = size.height
+                            val categoriesInBucket = orderedCategories.filter { (bucket.byCategory[it] ?: 0.0) >= 0.01 } +
+                                bucket.byCategory.keys.filter { it !in orderedCategories && (bucket.byCategory[it] ?: 0.0) >= 0.01 }
+
+                            categoriesInBucket.forEach { cat ->
+                                val value = bucket.byCategory[cat] ?: 0.0
+                                if (value >= 0.01) {
+                                    val catAlpha = if (selectedCategory == null || selectedCategory == cat) monthAlpha else 0.22f
+                                    val segH = ((value / maxTotal) * maxH).toFloat().coerceAtLeast(4.dp.toPx())
+                                    drawRoundRect(
+                                        color = categoryColor(cat).copy(alpha = catAlpha),
+                                        topLeft = Offset(left, currentBottom - segH),
+                                        size = Size(barWidth, segH),
+                                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                    )
+                                    currentBottom -= segH + 2.dp.toPx()
+                                }
                             }
                         }
-                ) {
-                    val slotWidth = size.width / buckets.size
-                    val barWidth = (slotWidth * 0.44f).coerceAtMost(32.dp.toPx())
-                    val maxH = size.height - 8.dp.toPx()
+                    }
 
-                    buckets.forEachIndexed { idx, bucket ->
-                        val isMonthSelected = selectedMonthIdx == idx
-                        val monthAlpha = if (selectedMonthIdx == null || isMonthSelected) 1f else 0.35f
-                        val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-
-                        if (isMonthSelected) {
-                            drawRoundRect(
-                                color = highlightBg,
-                                topLeft = Offset(left - 6.dp.toPx(), 0f),
-                                size = Size(barWidth + 12.dp.toPx(), size.height),
-                                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-                            )
-                        }
-
-                        var currentBottom = size.height
-                        val categoriesInBucket = orderedCategories.filter { (bucket.byCategory[it] ?: 0.0) >= 0.01 } +
-                            bucket.byCategory.keys.filter { it !in orderedCategories && (bucket.byCategory[it] ?: 0.0) >= 0.01 }
-
-                        categoriesInBucket.forEach { cat ->
-                            val value = bucket.byCategory[cat] ?: 0.0
-                            if (value >= 0.01) {
-                                val catAlpha = if (selectedCategory == null || selectedCategory == cat) monthAlpha else 0.22f
-                                val segH = ((value / maxTotal) * maxH).toFloat().coerceAtLeast(4.dp.toPx())
-                                drawRoundRect(
-                                    color = categoryColor(cat).copy(alpha = catAlpha),
-                                    topLeft = Offset(left, currentBottom - segH),
-                                    size = Size(barWidth, segH),
-                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = chartWidthModifier,
+                        horizontalArrangement = if (isScrollable) Arrangement.Start else Arrangement.SpaceAround
+                    ) {
+                        buckets.forEachIndexed { idx, bucket ->
+                            val isSelected = selectedMonthIdx == idx
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = (if (isScrollable) Modifier.width(slotDp) else Modifier.weight(1f))
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        selectedMonthIdx = if (selectedMonthIdx == idx) null else idx
+                                    }
+                                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = bucket.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
                                 )
-                                currentBottom -= segH + 2.dp.toPx()
+                                Text(
+                                    text = Formatters.inrCompact(bucket.total),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
                 }
-
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    buckets.forEachIndexed { idx, bucket ->
-                        val isSelected = selectedMonthIdx == idx
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    selectedMonthIdx = if (selectedMonthIdx == idx) null else idx
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = bucket.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = Formatters.inrCompact(bucket.total),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                if (isScrollable) {
+                    Text(
+                        text = "Swipe horizontally to see all ${buckets.size} months",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
 
                 selectedMonthIdx?.let { idx ->

@@ -3,6 +3,7 @@ package com.myride.vehicletracker.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.ReminderEntity
 import com.myride.vehicletracker.data.local.ThemeMode
 import com.myride.vehicletracker.data.local.ThemePreferences
@@ -51,12 +52,15 @@ data class MyRideUiState(
     val isSyncing: Boolean = false,
     val statusMessage: String = "Stored offline · Sign in on Garage tab for cloud sync",
     val pendingSyncCount: Int = 0,
-    val themeMode: ThemeMode = ThemeMode.DARK
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val recentPlaces: List<String> = emptyList(),
+    val lastUnitPrice: Double? = null
 )
 
 class MyRideViewModel(
     private val repository: SyncRepository,
-    private val themePreferences: ThemePreferences? = null
+    private val themePreferences: ThemePreferences? = null,
+    private val onScheduleSync: (() -> Unit)? = null
 ) : ViewModel() {
 
     private val selectedTab = MutableStateFlow(AppTab.TIMELINE)
@@ -156,6 +160,19 @@ class MyRideViewModel(
             records.count { it.syncPending } +
             reminders.count { it.syncPending }
 
+        val sortedVehicleRecords = vehicleRecords.sortedWith(
+            compareByDescending<VehicleRecord> { it.date }
+                .thenByDescending { it.updatedAt }
+        )
+        val recentPlaces = sortedVehicleRecords
+            .map { it.place.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(6)
+        val lastUnitPrice = sortedVehicleRecords
+            .firstOrNull { RecordCategories.isEnergyKind(it.kind) && it.unitPrice > 0.0 }
+            ?.unitPrice
+
         MyRideUiState(
             isLoading = false,
             vehicles = vehicles,
@@ -175,7 +192,9 @@ class MyRideViewModel(
             isSyncing = sync.syncing,
             statusMessage = sync.status,
             pendingSyncCount = pendingCount,
-            themeMode = sync.themeMode
+            themeMode = sync.themeMode,
+            recentPlaces = recentPlaces,
+            lastUnitPrice = lastUnitPrice
         )
     }.stateIn(
         scope = viewModelScope,
@@ -208,6 +227,7 @@ class MyRideViewModel(
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.saveRecord(record) }
             statusMessage.value = result.message
+            onScheduleSync?.invoke()
         }
     }
 
@@ -215,6 +235,7 @@ class MyRideViewModel(
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.deleteRecord(recordId) }
             statusMessage.value = result.message
+            onScheduleSync?.invoke()
         }
     }
 
@@ -223,6 +244,7 @@ class MyRideViewModel(
             val result = withContext(Dispatchers.IO) { repository.saveVehicle(vehicle) }
             selectedVehicleId.value = vehicle.id
             statusMessage.value = result.message
+            onScheduleSync?.invoke()
         }
     }
 
@@ -233,6 +255,7 @@ class MyRideViewModel(
                 selectedVehicleId.value = null
             }
             statusMessage.value = result.message
+            onScheduleSync?.invoke()
         }
     }
 
@@ -240,6 +263,7 @@ class MyRideViewModel(
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.saveReminder(reminder) }
             statusMessage.value = result.message
+            onScheduleSync?.invoke()
         }
     }
 
@@ -247,6 +271,7 @@ class MyRideViewModel(
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.deleteReminder(reminderId) }
             statusMessage.value = result.message
+            onScheduleSync?.invoke()
         }
     }
 
@@ -292,6 +317,7 @@ class MyRideViewModel(
             } else {
                 "Reminder marked complete."
             }
+            onScheduleSync?.invoke()
         }
     }
 
@@ -325,6 +351,16 @@ class MyRideViewModel(
         }
     }
 
+    fun forgotPassword(email: String) {
+        if (isSyncing.value) return
+        viewModelScope.launch {
+            isSyncing.value = true
+            val result = withContext(Dispatchers.IO) { repository.sendPasswordReset(email) }
+            statusMessage.value = result.message
+            isSyncing.value = false
+        }
+    }
+
     fun signOut() {
         repository.signOut()
         statusMessage.value = "Signed out · Records remain stored offline"
@@ -348,6 +384,7 @@ class MyRideViewModel(
             }
             val skippedSuffix = if (result.skippedRows > 0) " (${result.skippedRows} skipped)" else ""
             statusMessage.value = "${res.message}$skippedSuffix"
+            onScheduleSync?.invoke()
         }
     }
 
@@ -368,11 +405,12 @@ class MyRideViewModel(
 
     class Factory(
         private val repository: SyncRepository,
-        private val themePreferences: ThemePreferences
+        private val themePreferences: ThemePreferences,
+        private val onScheduleSync: (() -> Unit)? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MyRideViewModel(repository, themePreferences) as T
+            return MyRideViewModel(repository, themePreferences, onScheduleSync) as T
         }
     }
 }

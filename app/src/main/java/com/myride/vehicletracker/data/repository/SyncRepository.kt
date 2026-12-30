@@ -1,7 +1,9 @@
 package com.myride.vehicletracker.data.repository
 
+import android.net.Uri
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.storage.FirebaseStorage
 import com.myride.vehicletracker.data.local.RecordDao
 import com.myride.vehicletracker.data.local.ReminderDao
 import com.myride.vehicletracker.data.local.ReminderEntity
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
+import java.io.File
 
 data class SyncResult(
     val success: Boolean,
@@ -23,8 +26,10 @@ class SyncRepository(
     private val vehicleDao: VehicleDao,
     private val recordDao: RecordDao,
     private val reminderDao: ReminderDao,
+    private val invoiceDir: File? = null,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
 ) {
     private val _currentUserEmail = MutableStateFlow(auth.currentUser?.email)
     val currentUserEmail: StateFlow<String?> = _currentUserEmail.asStateFlow()
@@ -47,19 +52,33 @@ class SyncRepository(
         return pushSingleVehicle(updated)
     }
 
+    /**
+     * Soft-deletes the vehicle along with its records and reminders (cascade).
+     */
     suspend fun deleteVehicle(vehicleId: String): SyncResult {
         val now = System.currentTimeMillis()
         vehicleDao.softDelete(vehicleId, now)
-        val user = auth.currentUser ?: return SyncResult(true, "Vehicle removed on this device.")
+        recordDao.softDeleteForVehicle(vehicleId, now)
+        reminderDao.softDeleteForVehicle(vehicleId, now)
+
+        val user = auth.currentUser ?: return SyncResult(true, "Vehicle and its entries removed on this device.")
         return try {
+            val userDoc = firestore.collection("users").document(user.uid)
             val entity = vehicleDao.allRaw().firstOrNull { it.id == vehicleId }
             if (entity != null) {
-                firestore.collection("users").document(user.uid)
-                    .collection("vehicles").document(vehicleId)
+                userDoc.collection("vehicles").document(vehicleId)
                     .set(entity.toFirestoreMap()).await()
                 vehicleDao.upsert(entity.copy(syncPending = false))
             }
-            SyncResult(true, "Vehicle removed and synced.")
+            recordDao.allRaw().filter { it.vehicleId == vehicleId && it.isDeleted && it.syncPending }.forEach { r ->
+                userDoc.collection("records").document(r.id).set(r.toFirestoreMap(null)).await()
+                recordDao.upsert(r.copy(syncPending = false))
+            }
+            reminderDao.allRaw().filter { it.vehicleId == vehicleId && it.isDeleted && it.syncPending }.forEach { rem ->
+                userDoc.collection("reminders").document(rem.id).set(rem.toFirestoreMap()).await()
+                reminderDao.upsert(rem.copy(syncPending = false))
+            }
+            SyncResult(true, "Vehicle and its entries removed and synced.")
         } catch (_: Exception) {
             SyncResult(true, "Vehicle removed locally; cloud sync pending.")
         }
@@ -80,7 +99,7 @@ class SyncRepository(
             if (entity != null) {
                 firestore.collection("users").document(user.uid)
                     .collection("records").document(recordId)
-                    .set(entity.toFirestoreMap()).await()
+                    .set(entity.toFirestoreMap(null)).await()
                 recordDao.upsert(entity.copy(syncPending = false))
             }
             SyncResult(true, "Record deleted and synced.")
@@ -164,6 +183,19 @@ class SyncRepository(
         }
     }
 
+    suspend fun sendPasswordReset(email: String): SyncResult {
+        val trimmed = email.trim()
+        if (trimmed.isBlank()) {
+            return SyncResult(false, "Enter your email address first.")
+        }
+        return try {
+            auth.sendPasswordResetEmail(trimmed).await()
+            SyncResult(true, "Password reset email sent to $trimmed.")
+        } catch (e: Exception) {
+            SyncResult(false, e.localizedMessage ?: "Could not send reset email.")
+        }
+    }
+
     fun signOut() {
         auth.signOut()
         _currentUserEmail.value = null
@@ -176,7 +208,7 @@ class SyncRepository(
             var uploadedCount = 0
             var downloadedCount = 0
 
-            // 1. Push pending vehicles, records, and reminders
+            // 1. Push pending vehicles, records (plus optional invoice files), and reminders
             val pendingVehicles = vehicleDao.pendingSync()
             for (v in pendingVehicles) {
                 userDoc.collection("vehicles").document(v.id).set(v.toFirestoreMap()).await()
@@ -186,7 +218,8 @@ class SyncRepository(
 
             val pendingRecords = recordDao.pendingSync()
             for (r in pendingRecords) {
-                userDoc.collection("records").document(r.id).set(r.toFirestoreMap()).await()
+                val storagePath = uploadInvoiceIfPresent(user.uid, r)
+                userDoc.collection("records").document(r.id).set(r.toFirestoreMap(storagePath)).await()
                 recordDao.upsert(r.copy(syncPending = false))
                 uploadedCount++
             }
@@ -215,14 +248,26 @@ class SyncRepository(
             }
 
             val localRecords = recordDao.allRaw().associateBy { it.id }
-            val remoteRecords = userDoc.collection("records").get().await().documents
-                .mapNotNull { doc ->
-                    val existing = localRecords[doc.id]
-                    recordFromMap(doc.id, doc.data, existing?.invoicePath ?: "")
+            val remoteRecordDocs = userDoc.collection("records").get().await().documents
+            val recordsToSave = mutableListOf<VehicleRecord>()
+            for (doc in remoteRecordDocs) {
+                val existing = localRecords[doc.id]
+                val remoteStoragePath = doc.data?.get("invoiceStoragePath") as? String
+                val localPath = existing?.invoicePath.orEmpty()
+                val remoteRecord = recordFromMap(doc.id, doc.data, localPath) ?: continue
+
+                val needsDownload = localPath.isBlank() || !File(localPath).exists()
+                val restoredPath = if (needsDownload && !remoteStoragePath.isNullOrBlank() && !remoteRecord.isDeleted) {
+                    downloadInvoiceIfMissing(remoteStoragePath, remoteRecord.id, remoteRecord.invoiceName) ?: localPath
+                } else {
+                    localPath
                 }
-            val recordsToSave = remoteRecords.filter { remote ->
-                val local = localRecords[remote.id]
-                local == null || remote.updatedAt > local.updatedAt
+
+                val isNewer = existing == null || remoteRecord.updatedAt > existing.updatedAt
+                val gainedInvoice = restoredPath != localPath && restoredPath.isNotBlank()
+                if (isNewer || gainedInvoice) {
+                    recordsToSave.add(remoteRecord.copy(invoicePath = restoredPath))
+                }
             }
             if (recordsToSave.isNotEmpty()) {
                 recordDao.upsertAll(recordsToSave)
@@ -250,6 +295,37 @@ class SyncRepository(
         }
     }
 
+    private suspend fun uploadInvoiceIfPresent(uid: String, record: VehicleRecord): String? {
+        if (record.isDeleted || record.invoicePath.isBlank()) return null
+        val file = File(record.invoicePath)
+        if (!file.exists()) return null
+        val storagePath = "users/$uid/invoices/${record.id}_${file.name}"
+        return try {
+            storage.reference.child(storagePath).putFile(Uri.fromFile(file)).await()
+            storagePath
+        } catch (_: Exception) {
+            // Optional backup: keep Firestore record synced even if Storage bucket/rules aren't enabled yet.
+            null
+        }
+    }
+
+    private suspend fun downloadInvoiceIfMissing(
+        storagePath: String,
+        recordId: String,
+        invoiceName: String
+    ): String? {
+        val dir = invoiceDir ?: return null
+        return try {
+            dir.mkdirs()
+            val safeName = invoiceName.replace(Regex("[^A-Za-z0-9._-]+"), "_").ifBlank { "invoice.pdf" }
+            val dest = File(dir, "${recordId}_cloud_$safeName")
+            storage.reference.child(storagePath).getFile(dest).await()
+            if (dest.exists() && dest.length() > 0L) dest.absolutePath else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun pushSingleVehicle(vehicle: VehicleEntity): SyncResult {
         val user = auth.currentUser ?: return SyncResult(true, "Saved on this device.")
         return try {
@@ -266,11 +342,12 @@ class SyncRepository(
     private suspend fun pushSingleRecord(record: VehicleRecord): SyncResult {
         val user = auth.currentUser ?: return SyncResult(true, "Saved on this device.")
         return try {
+            val storagePath = uploadInvoiceIfPresent(user.uid, record)
             firestore.collection("users").document(user.uid)
                 .collection("records").document(record.id)
-                .set(record.toFirestoreMap()).await()
+                .set(record.toFirestoreMap(storagePath)).await()
             recordDao.upsert(record.copy(syncPending = false))
-            SyncResult(true, "Saved and synced to cloud.")
+            SyncResult(true, if (storagePath != null) "Saved, invoice backed up & synced." else "Saved and synced to cloud.")
         } catch (_: Exception) {
             SyncResult(true, "Saved locally; will sync when online.")
         }
@@ -303,7 +380,7 @@ class SyncRepository(
         "updatedAt" to updatedAt
     )
 
-    private fun VehicleRecord.toFirestoreMap(): Map<String, Any?> = mapOf(
+    private fun VehicleRecord.toFirestoreMap(invoiceStoragePath: String?): Map<String, Any?> = mapOf(
         "id" to id,
         "vehicleId" to vehicleId,
         "kind" to kind,
@@ -319,6 +396,7 @@ class SyncRepository(
         "isFullTank" to isFullTank,
         "missedPrevious" to missedPrevious,
         "invoiceName" to invoiceName,
+        "invoiceStoragePath" to invoiceStoragePath,
         "isDeleted" to isDeleted,
         "updatedAt" to updatedAt
     )

@@ -9,12 +9,21 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,8 +47,11 @@ import com.myride.vehicletracker.data.local.VehicleEntity
 import com.myride.vehicletracker.data.local.VehicleRecord
 import com.myride.vehicletracker.data.repository.CsvExporter
 import com.myride.vehicletracker.data.repository.DataImporter
+import com.myride.vehicletracker.data.repository.ImportParseResult
 import com.myride.vehicletracker.data.repository.SyncRepository
+import com.myride.vehicletracker.data.workers.MyRideWorkScheduler
 import com.myride.vehicletracker.domain.TimeRangeFilter
+import java.io.File
 import com.myride.vehicletracker.ui.AppTab
 import com.myride.vehicletracker.ui.MyRideUiState
 import com.myride.vehicletracker.ui.MyRideViewModel
@@ -69,16 +81,22 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
         )
         FirebaseApp.initializeApp(this)
+        MyRideWorkScheduler.schedulePeriodicWork(this)
         val db = MyRideDatabase.get(this)
         val repository = SyncRepository(
             vehicleDao = db.vehicles(),
             recordDao = db.records(),
             reminderDao = db.reminders(),
+            invoiceDir = File(filesDir, "invoices")
         )
         val themePreferences = ThemePreferences(this)
         setContent {
             val viewModel: MyRideViewModel = viewModel(
-                factory = MyRideViewModel.Factory(repository, themePreferences)
+                factory = MyRideViewModel.Factory(
+                    repository = repository,
+                    themePreferences = themePreferences,
+                    onScheduleSync = { MyRideWorkScheduler.enqueueOneTimeSync(applicationContext) }
+                )
             )
             MyRideApp(
                 viewModel = viewModel,
@@ -112,6 +130,7 @@ fun MyRideApp(
     val scope = rememberCoroutineScope()
     var lastShownStatus by remember { mutableStateOf(state.statusMessage) }
     var pendingCsvContent by remember { mutableStateOf<String?>(null) }
+    var pendingImportPreview by remember { mutableStateOf<ImportParseResult?>(null) }
 
     val isDark = resolveDarkTheme(state.themeMode)
     LaunchedEffect(isDark) {
@@ -148,9 +167,67 @@ fun MyRideApp(
                         defaultVehicleId = state.selectedVehicle?.id
                     )
                 }
-                viewModel.importParsedData(result)
+                if (result.errorMessage != null) {
+                    snackbarHostState.showSnackbar(result.errorMessage)
+                } else {
+                    pendingImportPreview = result
+                }
             }
         }
+    }
+
+    pendingImportPreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = { pendingImportPreview = null },
+            title = { Text("Preview Import") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Found ${preview.records.size} record${if (preview.records.size == 1) "" else "s"}" +
+                            ", ${preview.newVehicles.size} new vehicle${if (preview.newVehicles.size == 1) "" else "s"}" +
+                            if (preview.skippedRows > 0) ", ${preview.skippedRows} skipped." else ".",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (preview.newVehicles.isNotEmpty()) {
+                        Text(
+                            text = "New vehicles: ${preview.newVehicles.joinToString { it.name }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (preview.records.isNotEmpty()) {
+                        Text(
+                            text = "Sample rows:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        preview.records.take(3).forEach { r ->
+                            Text(
+                                text = "• ${r.date} · ${r.kind} · ₹${String.format(java.util.Locale.US, "%.0f", r.amount)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.importParsedData(preview)
+                        pendingImportPreview = null
+                    },
+                    enabled = preview.records.isNotEmpty() || preview.newVehicles.isNotEmpty()
+                ) {
+                    Text("Import")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportPreview = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -179,6 +256,7 @@ fun MyRideApp(
         onCompleteReminder = viewModel::completeReminder,
         onSignIn = viewModel::signIn,
         onCreateAccount = viewModel::createAccount,
+        onForgotPassword = viewModel::forgotPassword,
         onSignOut = viewModel::signOut,
         onDownloadReportCsv = {
             val vehicle = state.selectedVehicle
@@ -239,6 +317,7 @@ fun MyRideScaffold(
     onCompleteReminder: (ReminderEntity, Double, Boolean, Double) -> Unit,
     onSignIn: (String, String) -> Unit,
     onCreateAccount: (String, String) -> Unit,
+    onForgotPassword: (String) -> Unit,
     onSignOut: () -> Unit,
     onDownloadReportCsv: () -> Unit,
     onExportCsv: () -> Unit,
@@ -422,7 +501,8 @@ fun MyRideScaffold(
                             onSyncNow = onSyncNow,
                             onExportCsv = onExportCsv,
                             onDownloadTemplateCsv = onDownloadTemplateCsv,
-                            onImportDataFile = onImportDataFile
+                            onImportDataFile = onImportDataFile,
+                            onForgotPassword = onForgotPassword
                         )
                     }
                 }
@@ -448,7 +528,9 @@ fun MyRideScaffold(
                     onDeleteRecord(id)
                     addingRecordCategory = null
                     editingRecord = null
-                }
+                },
+                recentPlaces = state.recentPlaces,
+                lastUnitPrice = state.lastUnitPrice
             )
         }
 
