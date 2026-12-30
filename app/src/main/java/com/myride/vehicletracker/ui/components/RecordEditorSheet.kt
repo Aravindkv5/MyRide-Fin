@@ -148,6 +148,7 @@ fun RecordEditorSheet(
     val fieldShape = RoundedCornerShape(14.dp)
 
     var autoField by remember { mutableStateOf<FuelInputField?>(null) }
+    var manualOrder by remember { mutableStateOf<List<FuelInputField>>(emptyList()) }
 
     fun applyFuelEdit(edited: FuelInputField, newValue: String) {
         val updated = recalculateFuelFields(
@@ -156,12 +157,14 @@ fun RecordEditorSheet(
             currentQty = quantity,
             currentPrice = unitPrice,
             currentTotal = totalAmount,
-            currentAutoField = autoField
+            currentAutoField = autoField,
+            currentManualOrder = manualOrder
         )
         quantity = updated.quantity
         unitPrice = updated.unitPrice
         totalAmount = updated.total
         autoField = updated.autoField
+        manualOrder = updated.manualOrder
     }
 
     ModalBottomSheet(
@@ -616,12 +619,14 @@ data class FuelCalculationState(
     val quantity: String,
     val unitPrice: String,
     val total: String,
-    val autoField: FuelInputField?
+    val autoField: FuelInputField?,
+    val manualOrder: List<FuelInputField> = emptyList()
 )
 
 /**
- * Given an edit to any one of Quantity, Unit Price, or Total Amount,
- * automatically computes the missing or previously auto-calculated third field.
+ * Keeps Quantity, Unit Price, and Total Amount mutually dependent:
+ * entering any 2 valid positive values automatically computes the third.
+ * Clearing a manual input clears any stale auto-calculated field.
  */
 fun recalculateFuelFields(
     edited: FuelInputField,
@@ -629,12 +634,30 @@ fun recalculateFuelFields(
     currentQty: String,
     currentPrice: String,
     currentTotal: String,
-    currentAutoField: FuelInputField?
+    currentAutoField: FuelInputField?,
+    currentManualOrder: List<FuelInputField> = emptyList()
 ): FuelCalculationState {
     var qty = if (edited == FuelInputField.QUANTITY) newValue else currentQty
     var price = if (edited == FuelInputField.UNIT_PRICE) newValue else currentPrice
     var total = if (edited == FuelInputField.TOTAL) newValue else currentTotal
     var nextAuto: FuelInputField? = if (currentAutoField == edited) null else currentAutoField
+
+    val editedParsed = newValue.toDoubleOrNull()?.takeIf { it > 0.0 }
+    val nextManualOrder = if (editedParsed != null) {
+        currentManualOrder.filter { it != edited }.takeLast(1) + edited
+    } else {
+        currentManualOrder.filter { it != edited }
+    }
+
+    // If user cleared/invalidated one of the inputs, drop the stale auto-calculated value
+    if (editedParsed == null && nextAuto != null) {
+        when (nextAuto) {
+            FuelInputField.QUANTITY -> qty = ""
+            FuelInputField.UNIT_PRICE -> price = ""
+            FuelInputField.TOTAL -> total = ""
+        }
+        nextAuto = null
+    }
 
     val q = qty.toDoubleOrNull()?.takeIf { it > 0.0 }
     val p = price.toDoubleOrNull()?.takeIf { it > 0.0 }
@@ -642,42 +665,40 @@ fun recalculateFuelFields(
 
     fun fmt(v: Double) = "%.2f".format(Locale.ENGLISH, v)
 
-    when (edited) {
-        FuelInputField.QUANTITY -> {
+    val validCount = listOfNotNull(q, p, t).size
+    when {
+        validCount == 2 -> {
             when {
-                q != null && p != null && (t == null || nextAuto == FuelInputField.TOTAL || nextAuto == null) -> {
+                q != null && p != null && t == null -> {
                     total = fmt(q * p)
                     nextAuto = FuelInputField.TOTAL
                 }
-                q != null && t != null && (p == null || nextAuto == FuelInputField.UNIT_PRICE) -> {
+                q != null && t != null && p == null -> {
                     price = fmt(t / q)
                     nextAuto = FuelInputField.UNIT_PRICE
                 }
-            }
-        }
-        FuelInputField.UNIT_PRICE -> {
-            when {
-                p != null && q != null && (t == null || nextAuto == FuelInputField.TOTAL || nextAuto == null) -> {
-                    total = fmt(q * p)
-                    nextAuto = FuelInputField.TOTAL
-                }
-                p != null && t != null && (q == null || nextAuto == FuelInputField.QUANTITY) -> {
+                p != null && t != null && q == null -> {
                     qty = fmt(t / p)
                     nextAuto = FuelInputField.QUANTITY
                 }
             }
         }
-        FuelInputField.TOTAL -> {
-            when {
-                t != null && p != null && (q == null || nextAuto == FuelInputField.QUANTITY || nextAuto == null) -> {
-                    qty = fmt(t / p)
-                    nextAuto = FuelInputField.QUANTITY
+        validCount == 3 && q != null && p != null && t != null -> {
+            val target = when {
+                nextManualOrder.size == 2 -> {
+                    FuelInputField.entries.first { it !in nextManualOrder }
                 }
-                t != null && q != null && (p == null || nextAuto == FuelInputField.UNIT_PRICE) -> {
-                    price = fmt(t / q)
-                    nextAuto = FuelInputField.UNIT_PRICE
-                }
+                nextAuto != null && nextAuto != edited -> nextAuto
+                edited == FuelInputField.QUANTITY -> FuelInputField.TOTAL
+                edited == FuelInputField.UNIT_PRICE -> FuelInputField.TOTAL
+                else -> FuelInputField.QUANTITY
             }
+            when (target) {
+                FuelInputField.TOTAL -> total = fmt(q * p)
+                FuelInputField.UNIT_PRICE -> price = fmt(t / q)
+                FuelInputField.QUANTITY -> qty = fmt(t / p)
+            }
+            nextAuto = target
         }
     }
 
@@ -685,6 +706,7 @@ fun recalculateFuelFields(
         quantity = qty,
         unitPrice = price,
         total = total,
-        autoField = nextAuto
+        autoField = nextAuto,
+        manualOrder = nextManualOrder
     )
 }

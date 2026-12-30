@@ -20,6 +20,7 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
+import java.time.YearMonth
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -444,5 +445,59 @@ class VehicleAnalyticsTest {
         )
         assertEquals("51.25", updateManualQty.unitPrice)
         assertEquals("1025", updateManualQty.total)
+
+        // 5. Full interactive sequence with manualOrder: Qty -> Total -> Price auto -> Clear Qty clears Price
+        val s1 = recalculateFuelFields(FuelInputField.QUANTITY, "10", "", "", "", null, emptyList())
+        val s2 = recalculateFuelFields(FuelInputField.TOTAL, "1050", s1.quantity, s1.unitPrice, s1.total, s1.autoField, s1.manualOrder)
+        assertEquals("105.00", s2.unitPrice)
+        assertEquals(FuelInputField.UNIT_PRICE, s2.autoField)
+
+        val s3 = recalculateFuelFields(FuelInputField.QUANTITY, "12", s2.quantity, s2.unitPrice, s2.total, s2.autoField, s2.manualOrder)
+        assertEquals("87.50", s3.unitPrice)
+        assertEquals("1050", s3.total)
+
+        val s4 = recalculateFuelFields(FuelInputField.QUANTITY, "", s3.quantity, s3.unitPrice, s3.total, s3.autoField, s3.manualOrder)
+        assertEquals("", s4.unitPrice)
+        assertNull(s4.autoField)
+
+        // 6. Now enter Unit Price (100) with Total (1050) still present -> computes Quantity (10.50)
+        val s5 = recalculateFuelFields(FuelInputField.UNIT_PRICE, "100", s4.quantity, s4.unitPrice, s4.total, s4.autoField, s4.manualOrder)
+        assertEquals("10.50", s5.quantity)
+        assertEquals(FuelInputField.QUANTITY, s5.autoField)
+    }
+
+    @Test
+    fun monthlySummaries_marksPastMonthsCompletedWithStatsAndDelta() {
+        val today = LocalDate.of(2026, 12, 31)
+        val records = listOf(
+            // Oct 2026 (completed)
+            VehicleRecord(id = "oct1", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-10-05", odometerKm = 10000.0, quantity = 10.0, amount = 1000.0, isFullTank = true),
+            // Nov 2026 (completed)
+            VehicleRecord(id = "nov1", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-11-10", odometerKm = 10400.0, quantity = 10.0, amount = 1000.0, isFullTank = true),
+            VehicleRecord(id = "nov2", vehicleId = "gixxer", kind = RecordCategories.SERVICE, date = "2026-11-20", odometerKm = 10500.0, amount = 500.0),
+            // Dec 2026 (current/ongoing)
+            VehicleRecord(id = "dec1", vehicleId = "gixxer", kind = RecordCategories.FUEL, date = "2026-12-15", odometerKm = 10800.0, quantity = 8.0, amount = 840.0, isFullTank = true)
+        )
+
+        val stats = VehicleAnalytics.computeStats(gixxer, records, TimeRangeFilter.ALL_TIME, today)
+        val oct = stats.monthlySummaries[YearMonth.of(2026, 10)]
+        val nov = stats.monthlySummaries[YearMonth.of(2026, 11)]
+        val dec = stats.monthlySummaries[YearMonth.of(2026, 12)]
+
+        assertNotNull(oct)
+        assertNotNull(nov)
+        assertNotNull(dec)
+
+        assertTrue(oct!!.isCompleted)
+        assertTrue(nov!!.isCompleted)
+        assertTrue(!dec!!.isCompleted)
+
+        assertEquals(1500.0, nov.totalSpend, 0.01)
+        assertEquals(2, nov.recordCount)
+        assertEquals(500.0, nov.distanceKm, 0.01)
+        assertEquals(40.0, nov.avgEfficiency ?: 0.0, 0.01)
+        assertEquals(3.0, nov.costPerKm ?: 0.0, 0.01)
+        assertEquals(50.0, nov.spendDeltaPercent ?: 0.0, 0.01)
+        assertEquals(2, nov.byCategory.size)
     }
 }

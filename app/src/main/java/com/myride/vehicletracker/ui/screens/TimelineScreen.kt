@@ -1,5 +1,6 @@
 package com.myride.vehicletracker.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,9 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
@@ -43,7 +49,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,9 +69,12 @@ import com.myride.vehicletracker.data.local.VehicleEntity
 import com.myride.vehicletracker.data.local.VehicleRecord
 import com.myride.vehicletracker.data.repository.InvoiceStorage
 import com.myride.vehicletracker.domain.EfficiencyPoint
+import com.myride.vehicletracker.domain.MonthlyTimelineSummary
 import com.myride.vehicletracker.domain.ReminderEvaluation
 import com.myride.vehicletracker.domain.ReminderUrgency
+import com.myride.vehicletracker.domain.VehicleAnalytics
 import com.myride.vehicletracker.domain.VehicleDashboardStats
+import java.time.YearMonth
 import com.myride.vehicletracker.ui.components.VehicleArtworkImage
 import com.myride.vehicletracker.ui.theme.Formatters
 import com.myride.vehicletracker.ui.theme.MyRideColors
@@ -171,8 +183,14 @@ fun TimelineScreen(
                 )
             }
         } else {
+            val isFiltered = searchQuery.isNotBlank() || categoryFilter != "All"
             groupedByMonth.forEach { (monthLabel, monthRecords) ->
                 val monthTotal = monthRecords.sumOf { it.amount }
+                val monthKey = monthRecords.firstNotNullOfOrNull { r ->
+                    VehicleAnalytics.parseLocalDateOrNull(r.date)?.let { YearMonth.from(it) }
+                }
+                val summary = if (!isFiltered && monthKey != null) stats.monthlySummaries[monthKey] else null
+
                 item(key = "header_$monthLabel") {
                     Row(
                         modifier = Modifier
@@ -181,12 +199,31 @@ fun TimelineScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = monthLabel.uppercase(),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = monthLabel.uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (summary != null && summary.isCompleted) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MyRideColors.Emerald.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "CLOSED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MyRideColors.Emerald,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
@@ -199,6 +236,15 @@ fun TimelineScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
+                    }
+                }
+
+                if (summary != null && summary.isCompleted) {
+                    item(key = "summary_$monthLabel") {
+                        CompletedMonthSummaryCard(
+                            summary = summary,
+                            fuelType = fuelType
+                        )
                     }
                 }
 
@@ -216,6 +262,195 @@ fun TimelineScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompletedMonthSummaryCard(
+    summary: MonthlyTimelineSummary,
+    fuelType: FuelType
+) {
+    var expanded by remember(summary.yearMonth) { mutableStateOf(true) }
+    val prevMonthShort = summary.yearMonth.minusMonths(1).month.name.take(3)
+        .lowercase().replaceFirstChar { it.uppercase() }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded },
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Monthly Summary · ${summary.recordCount} ${if (summary.recordCount == 1) "entry" else "entries"}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        summary.spendDeltaPercent?.let { delta ->
+                            val isHigher = delta > 0.0
+                            val deltaColor = if (isHigher) MyRideColors.DueSoonAmber else MyRideColors.Emerald
+                            val arrow = if (isHigher) "↑" else "↓"
+                            Text(
+                                text = "$arrow ${Formatters.decimal(kotlin.math.abs(delta), 0)}% vs $prevMonthShort",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = deltaColor
+                            )
+                        }
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse summary" else "Expand summary",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SummaryMetricBox(
+                            label = "Spent",
+                            value = Formatters.inr(summary.totalSpend, 0),
+                            accent = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (summary.distanceKm > 0.0) {
+                            SummaryMetricBox(
+                                label = "Distance",
+                                value = Formatters.km(summary.distanceKm),
+                                accent = MyRideColors.EvCyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (summary.avgEfficiency != null) {
+                            SummaryMetricBox(
+                                label = "Efficiency",
+                                value = "${Formatters.decimal(summary.avgEfficiency, 1)} ${fuelType.efficiencyUnit}",
+                                accent = MyRideColors.Emerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else if (summary.totalQuantity > 0.0) {
+                            SummaryMetricBox(
+                                label = if (fuelType.isElectric) "Energy" else "Fuel",
+                                value = "${Formatters.decimal(summary.totalQuantity, 1)} ${fuelType.shortUnit}",
+                                accent = if (fuelType.isElectric) MyRideColors.EvCyan else MyRideColors.FuelAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (summary.costPerKm != null) {
+                            SummaryMetricBox(
+                                label = "Cost / km",
+                                value = "₹${Formatters.decimal(summary.costPerKm, 2)}",
+                                accent = MyRideColors.ServiceIndigo,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (summary.byCategory.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            summary.byCategory.forEach { cat ->
+                                val cColor = categoryColor(cat.category)
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = cColor.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, cColor.copy(alpha = 0.3f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(cColor)
+                                        )
+                                        Text(
+                                            text = "${cat.category} · ${Formatters.inr(cat.amount, 0)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricBox(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

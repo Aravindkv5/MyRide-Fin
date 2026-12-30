@@ -41,6 +41,21 @@ data class CategorySpend(
     val count: Int
 )
 
+data class MonthlyTimelineSummary(
+    val yearMonth: YearMonth,
+    val label: String,
+    val isCompleted: Boolean,
+    val totalSpend: Double,
+    val recordCount: Int,
+    val distanceKm: Double,
+    val totalQuantity: Double,
+    val avgEfficiency: Double?,
+    val costPerKm: Double?,
+    val previousMonthSpend: Double?,
+    val spendDeltaPercent: Double?,
+    val byCategory: List<CategorySpend>
+)
+
 data class VehicleDashboardStats(
     val currentOdometerKm: Double,
     val trackedDistanceKm: Double,
@@ -61,7 +76,8 @@ data class VehicleDashboardStats(
     val odometerDeltaByRecordId: Map<String, Double>,
     val monthlyBuckets: List<MonthlyExpenseBucket>,
     val categoryBreakdown: List<CategorySpend>,
-    val scopedRecords: List<VehicleRecord>
+    val scopedRecords: List<VehicleRecord>,
+    val monthlySummaries: Map<YearMonth, MonthlyTimelineSummary> = emptyMap()
 )
 
 enum class ReminderUrgency {
@@ -286,6 +302,13 @@ object VehicleAnalytics {
             .filter { parseLocalDateOrNull(it.date)?.year == today.year }
             .sumOf { it.amount }
 
+        val allEfficiencyById = allEfficiency.associateBy { it.recordId }
+        val monthlySummaries = computeMonthlySummaries(
+            allVehicleRecords = allVehicleRecords,
+            efficiencyPoints = allEfficiency,
+            today = today
+        )
+
         return VehicleDashboardStats(
             currentOdometerKm = currentOdo,
             trackedDistanceKm = trackedDistance,
@@ -302,12 +325,102 @@ object VehicleAnalytics {
             costPerKm = costPerKm,
             avgMonthlySpend = avgMonthlySpend,
             efficiencyPoints = scopedEfficiency,
-            efficiencyByRecordId = allEfficiency.associateBy { it.recordId },
+            efficiencyByRecordId = allEfficiencyById,
             odometerDeltaByRecordId = computeOdometerDeltas(allVehicleRecords),
             monthlyBuckets = monthlyBuckets,
             categoryBreakdown = categoryBreakdown,
-            scopedRecords = sortedScopedRecords
+            scopedRecords = sortedScopedRecords,
+            monthlySummaries = monthlySummaries
         )
+    }
+
+    /**
+     * Computes a summary for every calendar month present in [allVehicleRecords].
+     * Months strictly before `YearMonth.from(today)` are marked `isCompleted = true`.
+     */
+    fun computeMonthlySummaries(
+        allVehicleRecords: List<VehicleRecord>,
+        efficiencyPoints: List<EfficiencyPoint> = computeEfficiencyPoints(allVehicleRecords),
+        today: LocalDate = LocalDate.now()
+    ): Map<YearMonth, MonthlyTimelineSummary> {
+        val currentMonth = YearMonth.from(today)
+        val recordsByMonth = mutableMapOf<YearMonth, MutableList<VehicleRecord>>()
+        for (record in allVehicleRecords) {
+            val d = parseLocalDateOrNull(record.date) ?: continue
+            recordsByMonth.getOrPut(YearMonth.from(d)) { mutableListOf() }.add(record)
+        }
+
+        if (recordsByMonth.isEmpty()) return emptyMap()
+
+        val efficiencyByMonth = efficiencyPoints
+            .mapNotNull { pt -> parseLocalDateOrNull(pt.date)?.let { YearMonth.from(it) to pt } }
+            .groupBy({ it.first }, { it.second })
+
+        val sortedMonths = recordsByMonth.keys.sorted()
+        val totalsByMonth = recordsByMonth.mapValues { (_, list) -> list.sumOf { it.amount } }
+        val result = linkedMapOf<YearMonth, MonthlyTimelineSummary>()
+
+        var runningMaxOdo = 0.0
+        for (ym in sortedMonths) {
+            val monthRecords = recordsByMonth[ym].orEmpty()
+            val totalSpend = totalsByMonth[ym] ?: 0.0
+            val totalQty = monthRecords.filter { RecordCategories.isEnergyKind(it.kind) }.sumOf { it.quantity }
+
+            val monthOdos = monthRecords.map { it.odometerKm }.filter { it > 0.0 }
+            val monthMinOdo = monthOdos.minOrNull()
+            val monthMaxOdo = monthOdos.maxOrNull()
+            val distanceKm = when {
+                runningMaxOdo > 0.0 && monthMaxOdo != null && monthMaxOdo > runningMaxOdo ->
+                    monthMaxOdo - runningMaxOdo
+                monthMinOdo != null && monthMaxOdo != null && monthMaxOdo > monthMinOdo ->
+                    monthMaxOdo - monthMinOdo
+                else -> 0.0
+            }
+            if (monthMaxOdo != null && monthMaxOdo > runningMaxOdo) {
+                runningMaxOdo = monthMaxOdo
+            }
+
+            val effPoints = efficiencyByMonth[ym].orEmpty()
+            val effDist = effPoints.sumOf { it.distanceKm }
+            val effQty = effPoints.sumOf { it.quantity }
+            val avgEff = if (effDist > 0.0 && effQty > 0.0) effDist / effQty else null
+
+            val costPerKm = if (distanceKm > 0.0 && totalSpend > 0.0) totalSpend / distanceKm else null
+
+            val prevYm = ym.minusMonths(1)
+            val prevSpend = totalsByMonth[prevYm]?.takeIf { it > 0.0 }
+            val deltaPercent = prevSpend?.let { ((totalSpend - it) / it) * 100.0 }
+
+            val byCategory = monthRecords
+                .groupBy { it.kind.ifBlank { RecordCategories.OTHER } }
+                .map { (cat, list) ->
+                    val amt = list.sumOf { it.amount }
+                    CategorySpend(
+                        category = cat,
+                        amount = amt,
+                        percentage = if (totalSpend > 0.0) (amt / totalSpend) * 100.0 else 0.0,
+                        count = list.size
+                    )
+                }
+                .sortedByDescending { it.amount }
+
+            val monthName = ym.month.name.lowercase().replaceFirstChar { it.uppercase() }
+            result[ym] = MonthlyTimelineSummary(
+                yearMonth = ym,
+                label = "$monthName ${ym.year}",
+                isCompleted = ym.isBefore(currentMonth),
+                totalSpend = totalSpend,
+                recordCount = monthRecords.size,
+                distanceKm = distanceKm,
+                totalQuantity = totalQty,
+                avgEfficiency = avgEff,
+                costPerKm = costPerKm,
+                previousMonthSpend = prevSpend,
+                spendDeltaPercent = deltaPercent,
+                byCategory = byCategory
+            )
+        }
+        return result
     }
 
     fun evaluateReminder(
