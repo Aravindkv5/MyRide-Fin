@@ -233,26 +233,28 @@ fun MyRideTopBar(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            BadgedBox(
-                                badge = {
-                                    if (pendingSyncCount > 0) {
-                                        Badge { Text(pendingSyncCount.toString()) }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Sync,
-                                    contentDescription = "Cloud sync",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = "Cloud sync",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                         Text(
                             text = if (isSyncing) "Syncing" else "Sync",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
+                        if (!isSyncing && pendingSyncCount > 0) {
+                            Badge {
+                                Text(
+                                    text = pendingSyncCount.toString(),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
                 IconButton(onClick = onSettingsClick) {

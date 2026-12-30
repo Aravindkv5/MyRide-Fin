@@ -280,9 +280,9 @@ fun GarageScreen(
                     )
                     Text(
                         text = when (themeMode) {
-                            ThemeMode.DARK -> "AMOLED Dark mode"
-                            ThemeMode.LIGHT -> "Light mode"
-                            ThemeMode.SYSTEM -> "Follows system display theme"
+                            ThemeMode.DARK -> "Uses a deep black theme for comfortable low-light viewing."
+                            ThemeMode.LIGHT -> "Uses a bright theme for clear viewing in daylight."
+                            ThemeMode.SYSTEM -> "Automatically matches your device's display theme."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

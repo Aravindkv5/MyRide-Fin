@@ -132,9 +132,9 @@ fun SettingsSheet(
             )
             Text(
                 text = when (themeMode) {
-                    ThemeMode.DARK -> "AMOLED Dark mode is active."
-                    ThemeMode.LIGHT -> "Light mode is active."
-                    ThemeMode.SYSTEM -> "System default follows your device display theme."
+                    ThemeMode.DARK -> "Uses a deep black theme for comfortable low-light viewing."
+                    ThemeMode.LIGHT -> "Uses a bright theme for clear viewing in daylight."
+                    ThemeMode.SYSTEM -> "Automatically matches your device's display theme."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
