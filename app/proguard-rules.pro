@@ -1,13 +1,3 @@
-# Keep Room database schema entities & DAOs
--keep class * extends androidx.room.RoomDatabase { *; }
--keep @androidx.room.Entity class * { *; }
--keep @androidx.room.Dao interface * { *; }
-
-# Keep BuildConfig fields used in Settings/About
--keep class com.myride.vehicletracker.BuildConfig { *; }
-
-# Keep Firebase model metadata / play-services reflection safe
--dontwarn com.google.errorprone.annotations.**
--dontwarn javax.annotation.**
--dontwarn org.slf4j.**
--dontwarn org.w3c.dom.**
+# Room, Firebase, and WorkManager ship their own consumer keep rules.
+# BuildConfig fields are referenced directly at compile time and do not need manual keeps.
+# Add narrow -keep or -dontwarn rules here only if a release build reports a missing class or runtime reflection issue.
