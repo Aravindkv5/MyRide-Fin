@@ -319,7 +319,7 @@ fun RecordEditorSheet(
                             OutlinedTextField(
                                 value = unitPrice,
                                 onValueChange = { applyFuelEdit(FuelInputField.UNIT_PRICE, it) },
-                                label = { Text("Price / ${fuelType.shortUnit} (₹)") },
+                                label = { Text("Price / ${fuelType.shortUnit} (${Formatters.currencySymbol})") },
                                 supportingText = if (autoField == FuelInputField.UNIT_PRICE) {
                                     { Text("Auto-calculated") }
                                 } else null,
@@ -337,7 +337,7 @@ fun RecordEditorSheet(
                             if (isEnergy) applyFuelEdit(FuelInputField.TOTAL, it)
                             else totalAmount = it
                         },
-                        label = { Text("Total amount (₹)") },
+                        label = { Text("Total amount (${Formatters.currencySymbol})") },
                         supportingText = if (isEnergy && autoField == FuelInputField.TOTAL) {
                             { Text("Auto-calculated") }
                         } else if (isEnergy) {

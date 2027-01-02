@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -83,7 +84,8 @@ fun MyRideTopBar(
     onSelectVehicle: (String) -> Unit,
     onSyncClick: () -> Unit,
     onAddVehicleClick: () -> Unit,
-    onSettingsClick: () -> Unit
+    onSettingsClick: () -> Unit,
+    isSignedIn: Boolean = false
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -125,7 +127,7 @@ fun MyRideTopBar(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
                                     text = selectedVehicle?.name ?: "MyRide",
                                     style = MaterialTheme.typography.titleSmall,
@@ -215,10 +217,14 @@ fun MyRideTopBar(
                     onClick = onSyncClick,
                     enabled = !isSyncing,
                     shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    color = if (isSignedIn) {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+                    },
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        MaterialTheme.colorScheme.outline.copy(alpha = if (isSignedIn) 0.3f else 0.18f)
                     ),
                     modifier = Modifier.padding(end = 10.dp)
                 ) {
@@ -234,20 +240,33 @@ fun MyRideTopBar(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = "Cloud sync",
+                                imageVector = if (isSignedIn) Icons.Rounded.Sync else Icons.Rounded.CloudOff,
+                                contentDescription = if (isSignedIn) "Cloud sync" else "Offline mode",
                                 modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurface
+                                tint = if (isSignedIn) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         Text(
-                            text = if (isSyncing) "Syncing" else "Sync",
+                            text = when {
+                                isSyncing -> "Syncing"
+                                isSignedIn -> "Sync"
+                                else -> "Offline"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
+                            color = if (isSignedIn || isSyncing) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             softWrap = false
                         )
-                        if (!isSyncing && pendingSyncCount > 0) {
+                        if (isSignedIn && !isSyncing && pendingSyncCount > 0) {
                             Badge {
                                 Text(
                                     text = pendingSyncCount.toString(),

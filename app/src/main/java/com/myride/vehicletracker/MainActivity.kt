@@ -1,6 +1,7 @@
 package com.myride.vehicletracker
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +10,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -66,9 +71,11 @@ import com.myride.vehicletracker.data.local.VehicleRecord
 import com.myride.vehicletracker.data.repository.CsvExporter
 import com.myride.vehicletracker.data.repository.DataImporter
 import com.myride.vehicletracker.data.repository.ImportParseResult
+import com.myride.vehicletracker.data.repository.PdfReportExporter
 import com.myride.vehicletracker.data.repository.SyncRepository
 import com.myride.vehicletracker.data.workers.MyRideWorkScheduler
 import com.myride.vehicletracker.domain.TimeRangeFilter
+import com.myride.vehicletracker.widget.MyRideWidgetProvider
 import java.io.File
 import com.myride.vehicletracker.ui.AppTab
 import com.myride.vehicletracker.ui.MyRideUiState
@@ -93,6 +100,16 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
     private val permissionCheckTick = MutableStateFlow(0)
+    private val quickAddFuelTrigger = MutableStateFlow(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(MyRideWidgetProvider.EXTRA_QUICK_ADD_FUEL, false)) {
+            intent.removeExtra(MyRideWidgetProvider.EXTRA_QUICK_ADD_FUEL)
+            quickAddFuelTrigger.value += 1
+        }
+    }
 
     override fun onRequestPermissionsResult(
         requestCode: Int,
@@ -113,6 +130,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(MyRideWidgetProvider.EXTRA_QUICK_ADD_FUEL, false) == true) {
+            intent.removeExtra(MyRideWidgetProvider.EXTRA_QUICK_ADD_FUEL)
+            quickAddFuelTrigger.value += 1
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
@@ -134,13 +155,44 @@ class MainActivity : FragmentActivity() {
                 factory = MyRideViewModel.Factory(
                     repository = repository,
                     themePreferences = themePreferences,
-                    onScheduleSync = { MyRideWorkScheduler.enqueueOneTimeSync(applicationContext) }
+                    onScheduleSync = {
+                        MyRideWorkScheduler.enqueueOneTimeSync(applicationContext)
+                        MyRideWidgetProvider.requestRefresh(applicationContext)
+                    }
                 )
             )
             var isUnlocked by rememberSaveable {
                 mutableStateOf(!(themePreferences.biometricLockEnabled.value && biometricAvailable))
             }
+            var lastBackgroundedMs by rememberSaveable { mutableStateOf(0L) }
             val currentTheme by themePreferences.themeMode.collectAsStateWithLifecycle()
+            val lockEnabled by themePreferences.biometricLockEnabled.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner, lockEnabled, biometricAvailable) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            lastBackgroundedMs = System.currentTimeMillis()
+                        }
+                        Lifecycle.Event.ON_START -> {
+                            val elapsed = if (lastBackgroundedMs > 0L) {
+                                System.currentTimeMillis() - lastBackgroundedMs
+                            } else 0L
+                            if (lockEnabled && biometricAvailable && isUnlocked && elapsed >= AUTO_LOCK_TIMEOUT_MS) {
+                                isUnlocked = false
+                                promptBiometricUnlock(
+                                    activity = this@MainActivity,
+                                    onSuccess = { isUnlocked = true }
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             LaunchedEffect(Unit) {
                 if (!isUnlocked) {
@@ -198,10 +250,12 @@ class MainActivity : FragmentActivity() {
                 }
             } else {
                 val permTick by permissionCheckTick.collectAsStateWithLifecycle()
+                val quickFuelTick by quickAddFuelTrigger.collectAsStateWithLifecycle()
                 MyRideApp(
                     viewModel = viewModel,
                     biometricAvailable = biometricAvailable,
                     permissionCheckTick = permTick,
+                    quickAddFuelTick = quickFuelTick,
                     onRequestNotificationPermission = ::requestNotificationPermissionSafely,
                     onApplySystemBars = { isDark ->
                         enableEdgeToEdge(
@@ -257,12 +311,14 @@ private fun promptBiometricUnlock(
 }
 
 private const val REQUEST_CODE_NOTIFICATIONS = 1001
+private const val AUTO_LOCK_TIMEOUT_MS = 60_000L
 
 @Composable
 fun MyRideApp(
     viewModel: MyRideViewModel,
     biometricAvailable: Boolean = false,
     permissionCheckTick: Int = 0,
+    quickAddFuelTick: Int = 0,
     onRequestNotificationPermission: () -> Unit = {},
     onApplySystemBars: (Boolean) -> Unit = {}
 ) {
@@ -296,6 +352,28 @@ fun MyRideApp(
         }
     }
 
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val vehicle = state.selectedVehicle
+        if (uri != null && vehicle != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    PdfReportExporter.writeVehicleReportPdf(
+                        context = context,
+                        uri = uri,
+                        vehicle = vehicle,
+                        stats = state.dashboardStats,
+                        timeRange = state.timeRange
+                    )
+                }
+                snackbarHostState.showSnackbar(
+                    if (ok) "PDF report saved successfully." else "Failed to save PDF report."
+                )
+            }
+        }
+    }
+
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -306,7 +384,8 @@ fun MyRideApp(
                         context = context,
                         uri = uri,
                         existingVehicles = state.vehicles,
-                        defaultVehicleId = state.selectedVehicle?.id
+                        defaultVehicleId = state.selectedVehicle?.id,
+                        existingRecords = state.allRecords
                     )
                 }
                 if (result.errorMessage != null) {
@@ -324,10 +403,21 @@ fun MyRideApp(
             title = { Text("Preview Import") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val summaryLine = buildString {
+                        append("Found ${preview.records.size} new record${if (preview.records.size == 1) "" else "s"}")
+                        if (preview.newVehicles.isNotEmpty()) {
+                            append(", ${preview.newVehicles.size} new vehicle${if (preview.newVehicles.size == 1) "" else "s"}")
+                        }
+                        if (preview.duplicateRows > 0) {
+                            append(", ${preview.duplicateRows} duplicate${if (preview.duplicateRows == 1) "" else "s"} skipped")
+                        }
+                        if (preview.skippedRows > 0) {
+                            append(", ${preview.skippedRows} invalid skipped")
+                        }
+                        append(".")
+                    }
                     Text(
-                        text = "Found ${preview.records.size} record${if (preview.records.size == 1) "" else "s"}" +
-                            ", ${preview.newVehicles.size} new vehicle${if (preview.newVehicles.size == 1) "" else "s"}" +
-                            if (preview.skippedRows > 0) ", ${preview.skippedRows} skipped." else ".",
+                        text = summaryLine,
                         fontWeight = FontWeight.SemiBold
                     )
                     if (preview.newVehicles.isNotEmpty()) {
@@ -345,7 +435,7 @@ fun MyRideApp(
                         )
                         preview.records.take(3).forEach { r ->
                             Text(
-                                text = "• ${r.date} · ${r.kind} · ₹${String.format(java.util.Locale.US, "%.0f", r.amount)}",
+                                text = "• ${r.date} · ${r.kind} · ${com.myride.vehicletracker.ui.theme.Formatters.inr(r.amount, 0)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -398,6 +488,7 @@ fun MyRideApp(
         snackbarHostState = snackbarHostState,
         biometricAvailable = biometricAvailable,
         permissionCheckTick = permissionCheckTick,
+        quickAddFuelTick = quickAddFuelTick,
         onRequestNotificationPermission = onRequestNotificationPermission,
         onSelectTab = viewModel::selectTab,
         onSelectVehicle = viewModel::selectVehicle,
@@ -405,7 +496,10 @@ fun MyRideApp(
         onSelectCurrency = viewModel::setCurrency,
         onSelectDistanceUnit = viewModel::setDistanceUnit,
         onToggleBiometricLock = viewModel::setBiometricLockEnabled,
-        onSyncNow = viewModel::syncNow,
+        onSyncNow = {
+            if (state.userEmail == null) viewModel.selectTab(AppTab.GARAGE)
+            else viewModel.syncNow()
+        },
         onSearchChange = viewModel::updateSearchQuery,
         onCategoryChange = viewModel::selectCategoryFilter,
         onTimeRangeChange = viewModel::selectTimeRange,
@@ -431,6 +525,14 @@ fun MyRideApp(
                 )
                 saveCsvLauncher.launch(
                     CsvExporter.suggestedReportFileName(vehicle, state.timeRange)
+                )
+            }
+        },
+        onDownloadReportPdf = {
+            val vehicle = state.selectedVehicle
+            if (vehicle != null) {
+                savePdfLauncher.launch(
+                    PdfReportExporter.suggestedPdfFileName(vehicle, state.timeRange)
                 )
             }
         },
@@ -465,6 +567,7 @@ fun MyRideScaffold(
     snackbarHostState: SnackbarHostState,
     biometricAvailable: Boolean,
     permissionCheckTick: Int,
+    quickAddFuelTick: Int,
     onRequestNotificationPermission: () -> Unit,
     onSelectTab: (AppTab) -> Unit,
     onSelectVehicle: (String) -> Unit,
@@ -488,6 +591,7 @@ fun MyRideScaffold(
     onForgotPassword: (String) -> Unit,
     onSignOut: () -> Unit,
     onDownloadReportCsv: () -> Unit,
+    onDownloadReportPdf: () -> Unit,
     onExportCsv: () -> Unit,
     onDownloadTemplateCsv: () -> Unit,
     onImportDataFile: () -> Unit
@@ -501,6 +605,17 @@ fun MyRideScaffold(
     var editingReminder by remember { mutableStateOf<ReminderEntity?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var hasAutoPromptedAddVehicle by rememberSaveable { mutableStateOf(false) }
+    var handledQuickFuelTick by rememberSaveable { mutableStateOf(0) }
+
+    val activeVehicle = state.selectedVehicle
+
+    LaunchedEffect(quickAddFuelTick, activeVehicle?.id) {
+        if (quickAddFuelTick > handledQuickFuelTick && activeVehicle != null) {
+            handledQuickFuelTick = quickAddFuelTick
+            editingRecord = null
+            addingRecordCategory = activeVehicle.resolvedFuelType().primaryRecordKind
+        }
+    }
 
     LaunchedEffect(state.isLoading, state.vehicles.isEmpty()) {
         if (!state.isLoading && state.vehicles.isEmpty() && !hasAutoPromptedAddVehicle) {
@@ -509,8 +624,6 @@ fun MyRideScaffold(
             showVehicleEditor = true
         }
     }
-
-    val activeVehicle = state.selectedVehicle
 
     MyRideTheme(themeMode = state.themeMode) {
         Scaffold(
@@ -534,7 +647,8 @@ fun MyRideScaffold(
                     onSettingsClick = {
                         fabExpanded = false
                         showSettingsSheet = true
-                    }
+                    },
+                    isSignedIn = state.userEmail != null
                 )
             },
             bottomBar = {
@@ -625,7 +739,8 @@ fun MyRideScaffold(
                                 fabExpanded = false
                                 editingRecord = record
                                 addingRecordCategory = record.kind
-                            }
+                            },
+                            onDownloadReportPdf = onDownloadReportPdf
                         )
 
                         AppTab.REMINDERS -> RemindersScreen(

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MyRide</string>
+    <string name="widget_description">Shows your active vehicle odometer, efficiency, and a quick-add fuel shortcut.</string>
+    <string name="widget_default_subtitle">Tap to open garage</string>
+    <string name="widget_quick_add">+ Fuel</string>
+</resources>

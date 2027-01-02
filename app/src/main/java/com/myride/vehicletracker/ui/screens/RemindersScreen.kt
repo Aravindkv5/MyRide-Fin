@@ -192,13 +192,32 @@ fun RemindersScreen(
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onAddReminder,
-                    shape = RoundedCornerShape(12.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reminder")
+                    if (hasNotificationPerm) {
+                        TextButton(
+                            onClick = {
+                                NotificationHelper.postReminderSummary(
+                                    context,
+                                    "MyRide Reminder Alert Test",
+                                    "Notifications are enabled and ready for upcoming service & renewal alerts."
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("Test", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onAddReminder,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reminder", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -445,7 +464,7 @@ private fun CompleteReminderDialog(
                 OutlinedTextField(
                     value = odoText,
                     onValueChange = { odoText = it },
-                    label = { Text("Current Odometer (km)") },
+                    label = { Text("Current Odometer (${Formatters.distanceLabel})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -467,7 +486,7 @@ private fun CompleteReminderDialog(
                     OutlinedTextField(
                         value = costText,
                         onValueChange = { costText = it },
-                        label = { Text("Actual Amount (₹)") },
+                        label = { Text("Actual Amount (${Formatters.currencySymbol})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),

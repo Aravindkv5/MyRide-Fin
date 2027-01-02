@@ -605,4 +605,37 @@ class VehicleAnalyticsTest {
             com.myride.vehicletracker.ui.theme.Formatters.configure(prevCurrency, prevUnit)
         }
     }
+
+    @Test
+    fun dataImporter_skipsDuplicateRecordsAgainstExistingAndWithinFile() {
+        val existing = listOf(
+            VehicleRecord(
+                id = "ex1",
+                vehicleId = gixxer.id,
+                kind = RecordCategories.FUEL,
+                date = "2026-04-01",
+                odometerKm = 13000.0,
+                quantity = 5.0,
+                unitPrice = 105.0,
+                amount = 525.0
+            )
+        )
+        val csv = """
+            Date,Vehicle,Category,Title,OdometerKm,Quantity,UnitPrice,TotalAmountINR,FullTank,Place,PaymentMethod,Notes
+            2026-04-01,Gixxer SF FI,Fuel,Petrol Refuel,13000,5.0,105.0,525.0,true,Shell,UPI,Duplicate of existing
+            2026-04-05,Gixxer SF FI,Fuel,Petrol Refuel,13250,6.0,105.0,630.0,true,HP,UPI,Fresh row
+            2026-04-05,Gixxer SF FI,Fuel,Petrol Refuel,13250,6.0,105.0,630.0,true,HP,UPI,Duplicate within file
+        """.trimIndent()
+
+        val parsed = DataImporter.parseRowsToEntities(
+            rows = DataImporter.parseCsvRows(csv),
+            existingVehicles = listOf(gixxer),
+            defaultVehicleId = gixxer.id,
+            existingRecords = existing
+        )
+        assertNull(parsed.errorMessage)
+        assertEquals(1, parsed.records.size)
+        assertEquals(2, parsed.duplicateRows)
+        assertEquals("2026-04-05", parsed.records[0].date)
+    }
 }

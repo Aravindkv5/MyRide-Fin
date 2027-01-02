@@ -14,24 +14,36 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToLong
 import javax.xml.parsers.DocumentBuilderFactory
 
 data class ImportParseResult(
     val newVehicles: List<VehicleEntity>,
     val records: List<VehicleRecord>,
     val skippedRows: Int,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val duplicateRows: Int = 0
 )
 
 object DataImporter {
 
     const val SAMPLE_NOTE_MARKER = "Sample row - replace or add your rows below"
 
+    private fun dedupeKey(
+        vehicleId: String,
+        date: String,
+        kind: String,
+        odometerKm: Double,
+        amount: Double
+    ): String =
+        "$vehicleId|${date.trim()}|${kind.trim().lowercase(Locale.ENGLISH)}|${odometerKm.roundToLong()}|${(amount * 100.0).roundToLong()}"
+
     fun importFromUri(
         context: Context,
         uri: Uri,
         existingVehicles: List<VehicleEntity>,
-        defaultVehicleId: String?
+        defaultVehicleId: String?,
+        existingRecords: List<VehicleRecord> = emptyList()
     ): ImportParseResult {
         return try {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -46,7 +58,7 @@ object DataImporter {
                 parseCsvRows(bytes.toString(Charsets.UTF_8))
             }
 
-            parseRowsToEntities(rows, existingVehicles, defaultVehicleId)
+            parseRowsToEntities(rows, existingVehicles, defaultVehicleId, existingRecords)
         } catch (e: Exception) {
             ImportParseResult(
                 emptyList(),
@@ -144,7 +156,8 @@ object DataImporter {
     fun parseRowsToEntities(
         rows: List<List<String>>,
         existingVehicles: List<VehicleEntity>,
-        defaultVehicleId: String?
+        defaultVehicleId: String?,
+        existingRecords: List<VehicleRecord> = emptyList()
     ): ImportParseResult {
         if (rows.size < 2) {
             return ImportParseResult(
@@ -184,9 +197,13 @@ object DataImporter {
         val notesIdx = findColumn(headerIndexMap, "notes", "note", "remarks", "comment")
 
         val vehicleLookup = existingVehicles.associateBy { it.name.trim().lowercase(Locale.ENGLISH) }.toMutableMap()
+        val seenKeys = existingRecords.mapTo(mutableSetOf()) {
+            dedupeKey(it.vehicleId, it.date, it.kind, it.odometerKm, it.amount)
+        }
         val createdVehicles = mutableListOf<VehicleEntity>()
         val importedRecords = mutableListOf<VehicleRecord>()
         var skipped = 0
+        var duplicates = 0
 
         for (row in rows.drop(1)) {
             if (row.all { it.isBlank() }) continue
@@ -260,6 +277,18 @@ object DataImporter {
             val missedPrevious = parseBoolean(missedPrevRaw, default = false)
             val invoiceName = invoiceNameIdx?.let { row.getOrNull(it)?.trim() }.orEmpty()
 
+            val key = dedupeKey(
+                vehicleId = resolvedVehicleId,
+                date = normalizedDate,
+                kind = kind,
+                odometerKm = odo.coerceAtLeast(0.0),
+                amount = amount.coerceAtLeast(0.0)
+            )
+            if (!seenKeys.add(key)) {
+                duplicates++
+                continue
+            }
+
             importedRecords.add(
                 VehicleRecord(
                     vehicleId = resolvedVehicleId,
@@ -284,9 +313,12 @@ object DataImporter {
             newVehicles = createdVehicles,
             records = importedRecords,
             skippedRows = skipped,
-            errorMessage = if (importedRecords.isEmpty()) {
+            errorMessage = if (importedRecords.isEmpty() && duplicates == 0) {
                 "No valid rows could be imported. Check date format (YYYY-MM-DD) and column headers."
-            } else null
+            } else if (importedRecords.isEmpty() && duplicates > 0) {
+                "All $duplicates row${if (duplicates == 1) "" else "s"} already exist in MyRide."
+            } else null,
+            duplicateRows = duplicates
         )
     }
 

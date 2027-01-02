@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.myride.vehicletracker.data.local.RecordCategories
 import com.myride.vehicletracker.data.local.ReminderEntity
 import com.myride.vehicletracker.data.local.VehicleEntity
+import com.myride.vehicletracker.ui.theme.Formatters
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -218,7 +219,7 @@ fun ReminderEditorDialog(
                     OutlinedTextField(
                         value = estimatedCost,
                         onValueChange = { estimatedCost = it },
-                        label = { Text("Est. Cost (₹)") },
+                        label = { Text("Est. Cost (${Formatters.currencySymbol})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)

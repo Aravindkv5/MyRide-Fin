@@ -452,8 +452,12 @@ class MyRideViewModel(
                 selectedVehicleId.value = id
                 themePreferences?.setLastSelectedVehicleId(id)
             }
-            val skippedSuffix = if (result.skippedRows > 0) " (${result.skippedRows} skipped)" else ""
-            statusMessage.value = "${res.message}$skippedSuffix"
+            val notes = buildList {
+                if (result.duplicateRows > 0) add("${result.duplicateRows} duplicate${if (result.duplicateRows == 1) "" else "s"} skipped")
+                if (result.skippedRows > 0) add("${result.skippedRows} invalid skipped")
+            }
+            val suffix = if (notes.isNotEmpty()) " (${notes.joinToString(", ")})" else ""
+            statusMessage.value = "${res.message}$suffix"
             onScheduleSync?.invoke()
         }
     }

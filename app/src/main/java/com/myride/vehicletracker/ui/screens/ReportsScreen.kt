@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Card
@@ -65,7 +66,8 @@ fun ReportsScreen(
     onTimeRangeChange: (TimeRangeFilter) -> Unit,
     onDownloadReportCsv: () -> Unit,
     modifier: Modifier = Modifier,
-    onRecordClick: (VehicleRecord) -> Unit = {}
+    onRecordClick: (VehicleRecord) -> Unit = {},
+    onDownloadReportPdf: () -> Unit = {}
 ) {
     val fuelType = vehicle?.resolvedFuelType() ?: FuelType.PETROL
     var selectedCategory by remember(stats.categoryBreakdown) { mutableStateOf<String?>(null) }
@@ -94,52 +96,101 @@ fun ReportsScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Surface(
-                        onClick = onDownloadReportCsv,
-                        enabled = vehicle != null,
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (vehicle != null) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (vehicle != null) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = onDownloadReportPdf,
+                            enabled = vehicle != null,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (vehicle != null) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                             } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                            }
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (vehicle != null) {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                }
+                            )
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = "Download CSV",
-                                tint = if (vehicle != null) {
-                                    MaterialTheme.colorScheme.primary
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = "Download PDF",
+                                    tint = if (vehicle != null) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "PDF",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (vehicle != null) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onDownloadReportCsv,
+                            enabled = vehicle != null,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (vehicle != null) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (vehicle != null) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(15.dp)
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                }
                             )
-                            Text(
-                                text = "Download CSV",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (vehicle != null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Download CSV",
+                                    tint = if (vehicle != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "CSV",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (vehicle != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
